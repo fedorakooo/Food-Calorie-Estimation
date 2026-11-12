@@ -11,10 +11,136 @@ from food_calorie_estimation.config import (
 from food_calorie_estimation.pipelines.compare_models import compare_models
 from food_calorie_estimation.pipelines.estimate_calories import estimate_calories
 from food_calorie_estimation.pipelines.evaluate_calories import evaluate_calories
+from food_calorie_estimation.pipelines.evaluate_photo import evaluate_photo
+from food_calorie_estimation.pipelines.evaluate_portion import evaluate_portion
+from food_calorie_estimation.pipelines.extract_features import extract_features
 from food_calorie_estimation.pipelines.generate_figures import generate_figures
 from food_calorie_estimation.pipelines.predict_image import predict_image
+from food_calorie_estimation.pipelines.predict_portion import predict_portion
 from food_calorie_estimation.pipelines.prepare_data import prepare_data
+from food_calorie_estimation.pipelines.train_detector import train_detector
+from food_calorie_estimation.pipelines.train_portion import train_portion
 from food_calorie_estimation.pipelines.train_vision import train_vision
+
+_PORTION_ARTIFACT = Path("artifacts/models/portion-model.json")
+_DETECTOR_ARTIFACT = Path("artifacts/models/food-detector.json")
+
+
+def _box(value: str) -> tuple[float, float, float, float]:
+    """Parse an `xmin,ymin,xmax,ymax` pixel box."""
+
+    try:
+        xmin, ymin, xmax, ymax = (float(part) for part in value.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("a box must be xmin,ymin,xmax,ymax") from error
+    if xmax <= xmin or ymax <= ymin:
+        raise argparse.ArgumentTypeError("a box needs xmax > xmin and ymax > ymin")
+    return xmin, ymin, xmax, ymax
+
+
+def _add_portion_commands(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    features = subparsers.add_parser("extract-features", help="embed food crops and frames with the frozen backbone")
+    fit = subparsers.add_parser("fit-portion", help="fit the class + portion-mass model on cached embeddings")
+    evaluate = subparsers.add_parser("evaluate-portion", help="evaluate the frozen portion model on the test split")
+    for parser in (features, fit, evaluate):
+        parser.add_argument("--data", type=Path, default=Path("configs/data.yaml"))
+        parser.add_argument("--model", type=Path, default=Path("configs/model.yaml"))
+    features.add_argument("--batch-size", type=int, default=32)
+    evaluate.add_argument("--skip-cross-validation", action="store_true", help="score the test splits only")
+    for parser in (fit, evaluate):
+        parser.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
+        parser.add_argument("--artifact", type=Path, default=_PORTION_ARTIFACT)
+    fit.add_argument("--probabilities", type=Path, default=Path("artifacts/runs/portion-class-probabilities.parquet"))
+    fit.add_argument("--metrics", type=Path, default=Path("artifacts/runs/portion-validation.json"))
+    evaluate.add_argument("--predictions", type=Path, default=Path("artifacts/runs/portion-test-predictions.parquet"))
+    evaluate.add_argument("--output", type=Path, default=Path("artifacts/runs/portion-test-metrics.json"))
+    detector = subparsers.add_parser("fit-detector", help="fit the food / coin detector on frozen patch tokens")
+    detector.add_argument("--data", type=Path, default=Path("configs/data.yaml"))
+    detector.add_argument("--model", type=Path, default=Path("configs/model.yaml"))
+    detector.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
+    detector.add_argument("--artifact", type=Path, default=_DETECTOR_ARTIFACT)
+    detector.add_argument("--metrics", type=Path, default=Path("artifacts/runs/detector-validation.json"))
+    photo = subparsers.add_parser("evaluate-photo", help="evaluate detector + portion model on held-out frames")
+    photo.add_argument("--data", type=Path, default=Path("configs/data.yaml"))
+    photo.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
+    photo.add_argument("--artifact", type=Path, default=_PORTION_ARTIFACT)
+    photo.add_argument("--detector", type=Path, default=_DETECTOR_ARTIFACT)
+    photo.add_argument("--predictions", type=Path, default=Path("artifacts/runs/photo-test-predictions.parquet"))
+    photo.add_argument("--output", type=Path, default=Path("artifacts/runs/photo-test-metrics.json"))
+    photo.add_argument("--max-frames", type=int, help="score a seeded random subset of the held-out frames")
+    predict = subparsers.add_parser(
+        "predict-portion", help="list the foods on a photo with mass and calories per item and in total"
+    )
+    predict.add_argument("--detector", type=Path, default=_DETECTOR_ARTIFACT, help="used when no boxes are given")
+    predict.add_argument("--no-detector", action="store_true", help="treat the whole frame as one food item")
+    predict.add_argument("image", type=Path, nargs="+", help="one image, or several views of one food item")
+    predict.add_argument("--artifact", type=Path, default=_PORTION_ARTIFACT)
+    predict.add_argument("--annotation", type=Path, nargs="+", help="VOC XML per image (food boxes and the coin)")
+    predict.add_argument("--food-box", type=_box, action="append", help="xmin,ymin,xmax,ymax; repeat per food item")
+    predict.add_argument("--coin-box", type=_box, help="xmin,ymin,xmax,ymax of the one-yuan reference coin")
+    predict.add_argument("--simulations", type=int, default=10_000)
+    predict.add_argument("--interval", type=float, default=0.90)
+    predict.add_argument("--seed", type=int, default=42)
+    predict.add_argument("--top-k", type=int, default=3)
+    predict.add_argument("--output", type=Path)
+
+
+def _run_portion_command(args: argparse.Namespace) -> bool:
+    if args.command == "predict-portion":
+        prediction = predict_portion(
+            args.image,
+            args.artifact,
+            args.simulations,
+            args.interval,
+            args.seed,
+            args.food_box,
+            args.coin_box,
+            args.annotation,
+            args.top_k,
+            detector_path=None if args.no_detector or not args.detector.is_file() else args.detector,
+        )
+        rendered = json.dumps(prediction, indent=2, sort_keys=True)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(f"{rendered}\n", encoding="utf-8")
+        print(rendered)
+        return True
+    if args.command not in {"extract-features", "fit-portion", "evaluate-portion", "fit-detector", "evaluate-photo"}:
+        return False
+    data_config = load_yaml_config(args.data, DataConfig)
+    if args.command == "evaluate-photo":
+        experiment = load_yaml_config(args.experiment, ExperimentConfig)
+        evaluate_photo(
+            data_config, experiment, args.artifact, args.detector, args.predictions, args.output, args.max_frames
+        )
+        print(f"Held-out photo metrics: {args.output}")
+        return True
+    model_config = load_yaml_config(args.model, ModelConfig)
+    if args.command == "extract-features":
+        print(f"Feature store: {extract_features(data_config, model_config, args.batch_size)}")
+        return True
+    experiment = load_yaml_config(args.experiment, ExperimentConfig)
+    if args.command == "fit-detector":
+        train_detector(data_config, model_config, experiment.seed, args.artifact, args.metrics)
+        print(f"Detector: {args.artifact} (+ {args.artifact.with_suffix('.npz').name})")
+        print(f"Validation metrics: {args.metrics}")
+        return True
+    if args.command == "fit-portion":
+        train_portion(data_config, model_config, experiment, args.artifact, args.probabilities, args.metrics)
+        print(f"Portion model: {args.artifact} (+ {args.artifact.with_suffix('.npz').name})")
+        print(f"Validation metrics: {args.metrics}")
+        return True
+    evaluate_portion(
+        data_config,
+        model_config,
+        experiment,
+        args.artifact,
+        args.predictions,
+        args.output,
+        cross_validation=not args.skip_cross_validation,
+    )
+    print(f"Held-out portion metrics: {args.output}")
+    return True
 
 
 def main() -> None:
@@ -84,7 +210,11 @@ def main() -> None:
     figures_parser.add_argument("--output-dir", type=Path, default=Path("reports/figures"))
     vision_parser.add_argument("--probabilities", type=Path, default=Path("artifacts/runs/class-probabilities.parquet"))
     vision_parser.add_argument("--metrics", type=Path, default=Path("artifacts/runs/vision-validation.json"))
+    _add_portion_commands(subparsers)
     args = parser.parse_args()
+
+    if _run_portion_command(args):
+        return
 
     if args.command == "predict":
         prediction = predict_image(
@@ -164,3 +294,7 @@ def main() -> None:
     print(f"Vision artifact: {args.artifact}")
     print(f"Class probabilities: {args.probabilities}")
     print(f"Validation metrics: {args.metrics}")
+
+
+if __name__ == "__main__":
+    main()

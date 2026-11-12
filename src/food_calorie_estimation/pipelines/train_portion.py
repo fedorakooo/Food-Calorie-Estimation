@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig, PortionModelSettings
+from food_calorie_estimation.data.ingest import load_energy_density, load_energy_density_cv
+from food_calorie_estimation.pipelines.extract_features import (
+    BOX_COLUMNS,
+    COIN_COLUMNS,
+    backbone_spec,
+    load_feature_store,
+    load_labelled_observations,
+    portion_settings,
+)
+from food_calorie_estimation.pipelines.train_vision import _records
+from food_calorie_estimation.portion_model import MODES, Hyperparameters, PortionModel, fit_mode
+from food_calorie_estimation.vision.calibration import classification_metrics
+from food_calorie_estimation.vision.classifier import softmax
+from food_calorie_estimation.vision.geometry import (
+    COIN_DIAMETER_MM,
+    SCALED_FEATURES,
+    UNSCALED_FEATURES,
+    scaled_geometry,
+    unscaled_geometry,
+)
+
+
+@dataclass(frozen=True)
+class PortionDataset:
+    """Labelled food items with per-mode embeddings, geometry and usability masks."""
+
+    observations: pd.DataFrame
+    labels: tuple[str, ...]
+    targets: np.ndarray
+    log_mass: np.ndarray
+    groups: np.ndarray
+    sources: np.ndarray
+    units: np.ndarray
+    embeddings: dict[str, np.ndarray]
+    geometry: dict[str, np.ndarray]
+    usable: dict[str, np.ndarray]
+
+    def split(self, name: str) -> np.ndarray:
+        mask: np.ndarray = self.observations.split.eq(name).to_numpy()
+        return mask
+
+
+def hyperparameters(settings: PortionModelSettings) -> Hyperparameters:
+    return Hyperparameters(
+        settings.classifier_inverse_regularization,
+        settings.geometry_penalty,
+        settings.class_penalty,
+        settings.embedding_penalty,
+        settings.cross_validation_folds,
+        settings.class_residual_prior_groups,
+    )
+
+
+def energy_density_version(path: Path) -> str:
+    with path.open(encoding="utf-8") as stream:
+        return str((yaml.safe_load(stream) or {}).get("version", "unknown"))
+
+
+def load_portion_dataset(data_config: DataConfig, model_config: ModelConfig) -> PortionDataset:
+    """Join processed observations with cached embeddings and derive geometry features."""
+
+    settings = portion_settings(model_config)
+    observations = load_labelled_observations(data_config)
+    store = load_feature_store(settings.features_path, backbone_spec(settings.backbone))
+    crops = store.crops_for(observations.sample_id)
+    food_boxes = observations[BOX_COLUMNS].to_numpy(dtype=float)
+    scaled = scaled_geometry(food_boxes, observations[COIN_COLUMNS].to_numpy(dtype=float))
+    has_scale = np.isfinite(scaled).all(axis=1)
+    # A whole frame cannot tell two foods apart, so the image mode covers single-item frames only.
+    single_item = observations.n_food_objects.eq(1).to_numpy()
+    labels = tuple(sorted(observations.food_class.unique()))
+    label_index = {label: index for index, label in enumerate(labels)}
+    return PortionDataset(
+        observations=observations,
+        labels=labels,
+        targets=observations.food_class.map(label_index).to_numpy(dtype=int),
+        log_mass=np.log(observations.portion_mass_g.to_numpy(dtype=float)),
+        groups=observations.group_id.to_numpy().astype(str),
+        sources=observations.source_dataset.to_numpy().astype(str),
+        # One physical food item: all frames of a portion that show the same class.
+        units=(observations.group_id.astype(str) + "/" + observations.food_class.astype(str)).to_numpy(),
+        embeddings={"scaled": crops, "box": crops, "image": store.images_for(observations.image_path, single_item)},
+        geometry={
+            "scaled": np.where(has_scale[:, None], scaled, 0.0),
+            "box": unscaled_geometry(food_boxes, observations[["image_width", "image_height"]].to_numpy(dtype=float)),
+            "image": np.zeros((len(observations), 0)),
+        },
+        usable={
+            "scaled": has_scale,
+            "box": np.ones(len(observations), dtype=bool),
+            "image": single_item,
+        },
+    )
+
+
+def class_domains(dataset: PortionDataset) -> np.ndarray:
+    """Index of the data source that contributes most rows to each class."""
+
+    names = sorted(set(dataset.sources.tolist()))
+    counts = np.zeros((len(dataset.labels), len(names)), dtype=int)
+    np.add.at(counts, (dataset.targets, np.searchsorted(names, dataset.sources)), 1)
+    domains: np.ndarray = counts.argmax(axis=1)
+    return domains
+
+
+def fit_portion_model(
+    dataset: PortionDataset,
+    fit: np.ndarray,
+    hyper: Hyperparameters,
+    seed: int,
+    metadata: dict[str, object] | None = None,
+    modes: tuple[str, ...] = MODES,
+) -> tuple[PortionModel, dict[str, dict[str, object]]]:
+    """Fit the requested modes on the `fit` rows and report cross-fitted (out-of-fold) diagnostics."""
+
+    fitted_modes = {}
+    diagnostics: dict[str, dict[str, object]] = {}
+    domains = class_domains(dataset)
+    for mode in modes:
+        model, oof = fit_mode(
+            mode,
+            dataset.labels,
+            dataset.embeddings[mode],
+            dataset.geometry[mode],
+            dataset.targets,
+            dataset.log_mass,
+            dataset.groups,
+            dataset.units,
+            fit & dataset.usable[mode],
+            hyper,
+            seed,
+            domains,
+        )
+        fitted_modes[mode] = model
+        targets = dataset.targets[oof.rows]
+        error = oof.oof_log_mass - dataset.log_mass[oof.rows]
+        diagnostics[mode] = {
+            "fit_rows": int(len(oof.rows)),
+            "fit_source_groups": int(len(np.unique(dataset.groups[oof.rows]))),
+            "temperature": model.classifier.temperature,
+            "out_of_fold_uncalibrated": classification_metrics(softmax(oof.oof_logits), targets),
+            "out_of_fold_calibrated": classification_metrics(
+                softmax(oof.oof_logits, model.classifier.temperature), targets
+            ),
+            "out_of_fold_log_mass_mae": float(np.abs(error).mean()),
+            "out_of_fold_mass_median_absolute_percentage_error": float(np.median(np.abs(np.expm1(error)))),
+            "residual_pool_p05_p50_p95": [float(np.quantile(model.residuals.values, q)) for q in (0.05, 0.5, 0.95)],
+            "pair_residual_pool_p05_p50_p95": [
+                float(np.quantile(model.pair_residuals.values, q)) for q in (0.05, 0.5, 0.95)
+            ],
+            "class_residual_weights": {
+                label: float(weight)
+                for label, weight in zip(dataset.labels, model.residuals.class_weights, strict=True)
+            },
+            "out_of_fold_by_source": {
+                source: {
+                    "rows": int(chosen.sum()),
+                    "accuracy": float((oof.oof_logits[chosen].argmax(axis=1) == targets[chosen]).mean()),
+                    "log_mass_mae": float(np.abs(error[chosen]).mean()),
+                    "mass_median_absolute_percentage_error": float(np.median(np.abs(np.expm1(error[chosen])))),
+                }
+                for source in sorted(set(dataset.sources[oof.rows].tolist()))
+                for chosen in [dataset.sources[oof.rows] == source]
+            },
+        }
+    return PortionModel(dataset.labels, fitted_modes, dict(metadata or {})), diagnostics
+
+
+def density_cv(data_config: DataConfig, settings: PortionModelSettings) -> dict[str, float]:
+    """Simulated energy-density spread per class (reviewed entries vs proxies)."""
+
+    return load_energy_density_cv(
+        data_config.energy_density_path, settings.energy_density_cv, settings.approximate_energy_density_cv
+    )
+
+
+def fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndarray:
+    mask: np.ndarray = dataset.observations.split.isin(list(settings.fit_splits)).to_numpy()
+    return mask
+
+
+def train_portion(
+    data_config: DataConfig,
+    model_config: ModelConfig,
+    experiment: ExperimentConfig,
+    artifact_path: Path,
+    probability_path: Path,
+    metrics_path: Path,
+) -> None:
+    """Fit on the configured splits with cross-fitted calibration and freeze the artifact."""
+
+    settings = portion_settings(model_config)
+    dataset = load_portion_dataset(data_config, model_config)
+    metadata: dict[str, object] = {
+        "model_version": settings.version,
+        "backbone": settings.backbone.model_dump(),
+        "hyperparameters": settings.model_dump(mode="json", exclude={"version", "backbone", "features_path"}),
+        "energy_density_version": energy_density_version(data_config.energy_density_path),
+        "energy_density_kcal_per_100g": load_energy_density(data_config.energy_density_path),
+        "energy_density_cv_by_class": density_cv(data_config, settings),
+        "approximate_energy_density_classes": sorted(
+            label
+            for label, value in density_cv(data_config, settings).items()
+            if value != settings.energy_density_cv and label in dataset.labels
+        ),
+        "coin_diameter_mm": COIN_DIAMETER_MM,
+        "geometry_features": {"scaled": list(SCALED_FEATURES), "box": list(UNSCALED_FEATURES), "image": []},
+        "fitted_splits": list(settings.fit_splits),
+        "calibration": "group-wise cross-fitting inside the fitted splits (temperature and residual pools)",
+        "seed": experiment.seed,
+        "source_dataset": data_config.dataset_name,
+        "source_datasets": sorted(set(dataset.sources.tolist())),
+    }
+    model, diagnostics = fit_portion_model(
+        dataset,
+        fit_mask(dataset, settings),
+        hyperparameters(settings),
+        experiment.seed,
+        metadata,
+    )
+    model.save(artifact_path.with_suffix(".npz"), artifact_path)
+
+    # Export crop-classifier probabilities in the baseline's schema so compare-models can reuse them.
+    # Only the primary source is exported: the baseline pipelines know no other data.
+    primary = dataset.sources == data_config.dataset_name
+    box = model.modes["box"]
+    logits = box.classifier.logits(dataset.embeddings["box"][primary])
+    raw = np.column_stack([softmax(logits), np.zeros(len(logits))])
+    calibrated = np.column_stack([softmax(logits, box.classifier.temperature), np.zeros(len(logits))])
+    padded_logits = np.column_stack([logits, np.full(len(logits), -np.inf)])
+    records = _records(
+        dataset.observations.loc[primary],
+        padded_logits,
+        raw,
+        calibrated,
+        (*model.labels, "other_or_unknown"),
+        settings.version,
+    )
+    probability_path.parent.mkdir(parents=True, exist_ok=True)
+    records.to_parquet(probability_path, index=False)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_path.write_text(
+        json.dumps({"model_version": settings.version, "modes": diagnostics}, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )

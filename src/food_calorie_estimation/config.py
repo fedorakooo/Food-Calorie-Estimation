@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Literal, overload
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -23,6 +23,16 @@ class SplitConfig(StrictConfig):
         return self
 
 
+class FpbSourceConfig(StrictConfig):
+    """Food Portion Benchmark: YOLO boxes with measured grams, no scale reference."""
+
+    raw_root: Path
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    processed_path: Path
+    # Raw FPB class name -> canonical class name (to merge with or separate from other sources).
+    class_aliases: dict[str, str] = Field(default_factory=dict)
+
+
 class DataConfig(StrictConfig):
     dataset_name: str = Field(min_length=1)
     raw_root: Path
@@ -32,6 +42,7 @@ class DataConfig(StrictConfig):
     processed_path: Path
     seed: int = Field(ge=0)
     minimum_class_size: int = Field(ge=2)
+    fpb: FpbSourceConfig | None = None
 
 
 class ExperimentConfig(StrictConfig):
@@ -59,11 +70,57 @@ class CalorieModelSettings(StrictConfig):
     minimum_class_size: int = Field(ge=2)
 
 
+class BackboneSettings(StrictConfig):
+    """Frozen pretrained feature extractor, pinned to an exact revision."""
+
+    name: str = Field(min_length=1)
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    input_size: int = Field(ge=14)
+    crop_margin: float = Field(ge=0, le=1)
+
+
+class PortionModelSettings(StrictConfig):
+    """Settings for the image-conditional class + mass model on frozen embeddings."""
+
+    version: str = Field(min_length=1)
+    backbone: BackboneSettings
+    features_path: Path
+    classifier_inverse_regularization: float = Field(gt=0)
+    geometry_penalty: float = Field(ge=0)
+    class_penalty: float = Field(ge=0)
+    embedding_penalty: float = Field(ge=0)
+    cross_validation_folds: int = Field(ge=2)
+    energy_density_cv: float = Field(ge=0, lt=1)
+    # Spread for classes whose energy density is a proxy from a similar food (`approximate: true`).
+    approximate_energy_density_cv: float = Field(default=0.25, ge=0, lt=1)
+    # Splits used to fit the frozen artifact; calibration is cross-fitted inside them.
+    fit_splits: tuple[Literal["train", "validation"], ...] = Field(min_length=1)
+    # Shrinkage of class-specific mass residuals towards the pooled ones, in source groups.
+    class_residual_prior_groups: float = Field(ge=0)
+
+
+class DetectorSettings(StrictConfig):
+    """Food and reference-coin detector: a small head on the portion model's frozen backbone."""
+
+    version: str = Field(min_length=1)
+    input_size: int = Field(ge=14)
+    width: int = Field(ge=8)
+    tokens_path: Path
+    max_train_frames: int = Field(ge=1)
+    max_validation_frames: int = Field(ge=1)
+    epochs: int = Field(ge=1)
+    batch_size: int = Field(ge=1)
+    learning_rate: float = Field(gt=0)
+    nms_iou: float = Field(gt=0, lt=1)
+
+
 class ModelConfig(StrictConfig):
-    """Model configuration used by vision and later calorie-model pipelines."""
+    """Model configuration used by the vision and calorie-model pipelines."""
 
     classifier: ClassifierSettings
     calorie_model: CalorieModelSettings
+    portion_model: PortionModelSettings | None = None
+    detector: DetectorSettings | None = None
 
 
 @overload

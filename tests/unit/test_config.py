@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from food_calorie_estimation.config import DataConfig, ExperimentConfig, load_yaml_config
+from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig, load_yaml_config
 
 
 def test_repository_configs_validate() -> None:
@@ -13,6 +13,9 @@ def test_repository_configs_validate() -> None:
 
     assert data.dataset_name == "ecustfd"
     assert experiment.n_simulations == 10_000
+    model = load_yaml_config(root / "configs/model.yaml", ModelConfig)
+    assert model.portion_model is not None
+    assert len(model.portion_model.backbone.revision) == 40
 
 
 def test_split_fractions_must_sum_to_one() -> None:

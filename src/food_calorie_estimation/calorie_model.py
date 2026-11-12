@@ -146,7 +146,7 @@ def predict_hard_class_mean(
     return np.array([np.mean(distributions[labels[index]]) for index in indices])
 
 
-def _row_generator(seed: int, row_index: int, row_keys: tuple[str, ...] | None) -> np.random.Generator:
+def row_generator(seed: int, row_index: int, row_keys: tuple[str, ...] | None) -> np.random.Generator:
     if row_keys is None:
         sequence = np.random.SeedSequence([seed, row_index])
     else:
@@ -173,7 +173,7 @@ def simulate_hard_class_distribution(
         raise ValueError("row_keys must match the number of probability rows")
     return np.vstack(
         [
-            _row_generator(seed, row, row_keys).choice(distributions[labels[index]], size=n_simulations, replace=True)
+            row_generator(seed, row, row_keys).choice(distributions[labels[index]], size=n_simulations, replace=True)
             for row, index in enumerate(indices)
         ]
     )
@@ -195,7 +195,7 @@ def simulate_mixture(
         raise ValueError("row_keys must match the number of probability rows")
     output = np.zeros((len(probabilities), n_simulations), dtype=float)
     for row, weights in enumerate(normalized):
-        rng = _row_generator(seed, row, row_keys)
+        rng = row_generator(seed, row, row_keys)
         chosen = rng.choice(len(labels), size=n_simulations, p=weights)
         for index in np.unique(chosen):
             values = distributions[labels[index]]

@@ -1,6 +1,9 @@
-# Values are USDA FoodData Central Foundation Foods nutrient 1008 (Energy)
-version: usda-foundation-2026-04-30-v1
-source: https://fdc.nal.usda.gov/download-datasets/
+# Energy values are USDA FoodData Central nutrient 1008 (Energy, kcal per 100 g).
+# Foundation Foods entries are preferred; SR Legacy / FNDDS entries are used where Foundation Foods has no match.
+# Entries marked `approximate: true` are proxies: the dish has no USDA entry of its own (regional dishes, unknown
+# recipes), so the nearest generic food is used and a much wider energy-density spread is simulated for it.
+version: usda-fdc-2026-11-12-v4
+source: https://fdc.nal.usda.gov/
 classes:
   apple:
     kcal_per_100g: 62
@@ -26,3 +29,545 @@ classes:
   qiwi:
     kcal_per_100g: 58
     source: "USDA FDC 327046: Kiwifruit, green, raw; nutrient 1008"
+  grape:
+    kcal_per_100g: 69
+    source: "USDA FDC 174683 (SR Legacy): Grapes, red or green (European type, such as Thompson seedless), raw; nutrient 1008"
+  lemon:
+    kcal_per_100g: 29
+    source: "USDA FDC 167746 (SR Legacy): Lemons, raw, without peel; nutrient 1008"
+  litchi:
+    kcal_per_100g: 66
+    source: "USDA FDC 169086 (SR Legacy): Litchis, raw; nutrient 1008"
+  mango:
+    kcal_per_100g: 60
+    source: "USDA FDC 169910 (SR Legacy): Mangos, raw; nutrient 1008"
+  plum:
+    kcal_per_100g: 46
+    source: "USDA FDC 169949 (SR Legacy): Plums, raw; nutrient 1008"
+  tomato:
+    kcal_per_100g: 18
+    source: "USDA FDC 170457 (SR Legacy): Tomatoes, red, ripe, raw, year round average; nutrient 1008"
+  doughnut:
+    kcal_per_100g: 434
+    source: "USDA FDC 174990 (SR Legacy): Doughnuts, cake-type, plain (includes unsugared, old-fashioned); nutrient 1008"
+  mooncake:
+    kcal_per_100g: 340
+    source: "USDA FDC 2708048 (FNDDS): Pastry, made with bean or lotus seed paste filling, baked; nutrient 1008"
+  # --- Food Portion Benchmark classes -------------------------------------------------------------
+  # Only classes whose name maps to one generic USDA entry are listed. The recipes and brands of the
+  # photographed foods are unknown, so these are proxies; the other FPB classes (mostly cooked Central
+  # Asian dishes) stay unmapped and get a class and a mass estimate but no calories.
+  almond:
+    kcal_per_100g: 579
+    source: "USDA FDC 170567 (SR Legacy): Nuts, almonds; nutrient 1008"
+  walnut:
+    kcal_per_100g: 654
+    source: "USDA FDC 170187 (SR Legacy): Nuts, walnuts, english; nutrient 1008"
+  pistachio:
+    kcal_per_100g: 560
+    source: "USDA FDC 170184 (SR Legacy): Nuts, pistachio nuts, raw; nutrient 1008"
+  raisins:
+    kcal_per_100g: 299
+    source: "USDA FDC 168165 (SR Legacy): Raisins, dark, seedless; nutrient 1008"
+  dried_apricot:
+    kcal_per_100g: 241
+    source: "USDA FDC 173941 (SR Legacy): Apricots, dried, sulfured, uncooked; nutrient 1008"
+  butter:
+    kcal_per_100g: 717
+    source: "USDA FDC 173410 (SR Legacy): Butter, salted; nutrient 1008"
+  honey:
+    kcal_per_100g: 304
+    source: "USDA FDC 169640 (SR Legacy): Honey; nutrient 1008"
+  rye_bread:
+    kcal_per_100g: 259
+    source: "USDA FDC 172684 (SR Legacy): Bread, rye; nutrient 1008"
+  fried_egg:
+    kcal_per_100g: 196
+    source: "USDA FDC 173423 (SR Legacy): Egg, whole, cooked, fried; nutrient 1008"
+  french_fries:
+    kcal_per_100g: 312
+    source: "USDA FDC 170698 (SR Legacy): Fast foods, potato, french fried in vegetable oil; nutrient 1008"
+  coke:
+    kcal_per_100g: 42
+    source: "USDA FDC 174852 (SR Legacy): Beverages, carbonated, cola, regular; nutrient 1008"
+  sprite:
+    kcal_per_100g: 41
+    source: "USDA FDC 173205 (SR Legacy): Beverages, carbonated, lemon-lime soda, no caffeine; nutrient 1008"
+  kefir:
+    kcal_per_100g: 43
+    source: "USDA FDC 170904 (SR Legacy): Kefir, lowfat, plain, LIFEWAY; nutrient 1008"
+  ketchup:
+    kcal_per_100g: 101
+    source: "USDA FDC 168556 (SR Legacy): Catsup; nutrient 1008"
+  mayonnaise:
+    kcal_per_100g: 680
+    source: "USDA FDC 171009 (SR Legacy): Salad dressing, mayonnaise, regular; nutrient 1008"
+  croissant:
+    kcal_per_100g: 406
+    source: "USDA FDC 174987 (SR Legacy): Croissants, butter; nutrient 1008"
+  apple_juice:
+    kcal_per_100g: 46
+    source: "USDA FDC 173933 (SR Legacy): Apple juice, canned or bottled, unsweetened, without added ascorbic acid; nutrient 1008"
+  pomegranate_juice:
+    kcal_per_100g: 54
+    source: "USDA FDC 167787 (SR Legacy): Pomegranate juice, bottled; nutrient 1008"
+  raspberry_jam:
+    kcal_per_100g: 278
+    source: "USDA FDC 169641 (SR Legacy): Jams and preserves; nutrient 1008"
+  rice:
+    kcal_per_100g: 130
+    source: "USDA FDC 168930 (SR Legacy): Rice, white, medium-grain, cooked, unenriched; nutrient 1008"
+  buckwheat:
+    kcal_per_100g: 92
+    source: "USDA FDC 170686 (SR Legacy): Buckwheat groats, roasted, cooked; nutrient 1008"
+  mashed_potato:
+    kcal_per_100g: 113
+    source: "USDA FDC 168555 (SR Legacy): Potatoes, mashed, home-prepared, whole milk and butter added; nutrient 1008"
+  cottage_cheese:
+    kcal_per_100g: 98
+    source: "USDA FDC 172179 (SR Legacy): Cheese, cottage, creamed, large or small curd; nutrient 1008"
+  cheesecake:
+    kcal_per_100g: 321
+    source: "USDA FDC 172711 (SR Legacy): Cake, cheesecake, commercially prepared; nutrient 1008"
+  broccoli:
+    kcal_per_100g: 35
+    source: "USDA FDC 169967 (SR Legacy): Broccoli, cooked, boiled, drained, without salt; nutrient 1008"
+  achichuk:
+    kcal_per_100g: 48
+    source: "USDA FDC 2709830 (FNDDS): Greek Salad, no dressing; nutrient 1008"
+    approximate: true
+  apple_strudel:
+    kcal_per_100g: 281
+    source: "USDA FDC 2708039 (FNDDS): Strudel, apple; nutrient 1008"
+    approximate: true
+  balqaymaq:
+    kcal_per_100g: 196
+    source: "USDA FDC 2705614 (FNDDS): Sour cream, regular; nutrient 1008"
+    approximate: true
+  bauyrsak:
+    kcal_per_100g: 384
+    source: "USDA FDC 2707653 (FNDDS): Bread, dough, fried; nutrient 1008"
+    approximate: true
+  beef:
+    kcal_per_100g: 207
+    source: "USDA FDC 171225 (SR Legacy): Beef, shoulder pot roast, boneless, separable lean and fat; nutrient 1008"
+    approximate: true
+  beef_cutlet:
+    kcal_per_100g: 250
+    source: "USDA FDC 174032 (SR Legacy): Beef, ground, 85% lean meat / 15% fat, patty, cooked, broiled; nutrient 1008"
+    approximate: true
+  beefstroganov:
+    kcal_per_100g: 150
+    source: "USDA FDC 2706382 (FNDDS): Beef stroganoff; nutrient 1008"
+    approximate: true
+  beet_salad:
+    kcal_per_100g: 65
+    source: "USDA FDC 2710071 (FNDDS): Beets, pickled; nutrient 1008"
+    approximate: true
+  belise_tea:
+    kcal_per_100g: 45
+    source: "USDA FDC 2710527 (FNDDS): Tea, iced, bottled, black; nutrient 1008"
+    approximate: true
+  beshbarmak:
+    kcal_per_100g: 189
+    source: "USDA FDC 2706480 (FNDDS): Beef and noodles, no sauce; nutrient 1008"
+    approximate: true
+  black_tea:
+    kcal_per_100g: 1
+    source: "USDA FDC 174155 (SR Legacy): Beverages, tea, black, brewed, prepared with distilled water; nutrient 1008"
+  bliny:
+    kcal_per_100g: 224
+    source: "USDA FDC 2708342 (FNDDS): Crepe, plain; nutrient 1008"
+    approximate: true
+  borek:
+    kcal_per_100g: 274
+    source: "USDA FDC 2708726 (FNDDS): Pastry, cheese-filled; nutrient 1008"
+    approximate: true
+  borsh:
+    kcal_per_100g: 20
+    source: "USDA FDC 2710105 (FNDDS): Soup, borscht; nutrient 1008"
+    approximate: true
+  bukteme:
+    kcal_per_100g: 260
+    source: "USDA FDC 2708738 (FNDDS): Turnover or hot pocket, pizza pocket, meat; nutrient 1008"
+    approximate: true
+  burger:
+    kcal_per_100g: 288
+    source: "USDA FDC 2706932 (FNDDS): Hamburger, on white bun, 1 medium patty; nutrient 1008"
+    approximate: true
+  caesar_salad:
+    kcal_per_100g: 115
+    source: "USDA FDC 2706819 (FNDDS): Chicken or turkey, breaded, fried, caesar garden salad; nutrient 1008"
+    approximate: true
+  capuccino:
+    kcal_per_100g: 27
+    source: "USDA FDC 2710472 (FNDDS): Coffee, Cappuccino; nutrient 1008"
+  cereal:
+    kcal_per_100g: 365
+    source: "USDA FDC 2708453 (FNDDS): Cereal, corn flakes, plain; nutrient 1008"
+    approximate: true
+  chak_chak:
+    kcal_per_100g: 361
+    source: "USDA FDC 2708035 (FNDDS): Sopaipilla with syrup or honey; nutrient 1008"
+    approximate: true
+  cheburek:
+    kcal_per_100g: 333
+    source: "USDA FDC 2708711 (FNDDS): Empanada, beef; nutrient 1008"
+    approximate: true
+  cheese_sticks:
+    kcal_per_100g: 325
+    source: "USDA FDC 2705817 (FNDDS): Mozzarella sticks, breaded, baked, or fried; nutrient 1008"
+    approximate: true
+  chelpek:
+    kcal_per_100g: 384
+    source: "USDA FDC 2707653 (FNDDS): Bread, dough, fried; nutrient 1008"
+    approximate: true
+  chicken:
+    kcal_per_100g: 149
+    source: "USDA FDC 2705966 (FNDDS): Chicken breast, stewed, skin not eaten; nutrient 1008"
+    approximate: true
+  chicken_in_plum:
+    kcal_per_100g: 250
+    source: "USDA FDC 2706435 (FNDDS): Sweet and sour chicken or turkey; nutrient 1008"
+    approximate: true
+  chocolate:
+    kcal_per_100g: 535
+    source: "USDA FDC 167587 (SR Legacy): Candies, milk chocolate; nutrient 1008"
+  ciabatta:
+    kcal_per_100g: 259
+    source: "USDA FDC 174913 (SR Legacy): Bread, Italian; nutrient 1008"
+    approximate: true
+  compote:
+    kcal_per_100g: 44
+    source: "USDA FDC 2710569 (FNDDS): Fruit punch, made with fruit juice and soda; nutrient 1008"
+    approximate: true
+  cupcake:
+    kcal_per_100g: 352
+    source: "USDA FDC 2707853 (FNDDS): Cake or cupcake, NFS; nutrient 1008"
+    approximate: true
+  dapanji:
+    kcal_per_100g: 108
+    source: "USDA FDC 2706677 (FNDDS): Stew, chicken, with pasta; nutrient 1008"
+    approximate: true
+  doner:
+    kcal_per_100g: 184
+    source: "USDA FDC 2706962 (FNDDS): Gyro sandwich; nutrient 1008"
+    approximate: true
+  dumpling_with_soup:
+    kcal_per_100g: 33
+    source: "USDA FDC 2709160 (FNDDS): Soup, wonton; nutrient 1008"
+    approximate: true
+  fanta:
+    kcal_per_100g: 40
+    source: "USDA FDC 2710551 (FNDDS): Soft drink, fruit flavored, caffeine free; nutrient 1008"
+    approximate: true
+  fettucini:
+    kcal_per_100g: 204
+    source: "USDA FDC 2708855 (FNDDS): Pasta with cream sauce, restaurant; nutrient 1008"
+    approximate: true
+  fish_soup:
+    kcal_per_100g: 30
+    source: "USDA FDC 2707143 (FNDDS): Soup, fish or shrimp; nutrient 1008"
+    approximate: true
+  fresh_salad:
+    kcal_per_100g: 122
+    source: "USDA FDC 2709756 (FNDDS): Tomato and cucumber salad made with tomato, cucumber, oil, and vinegar; nutrient 1008"
+    approximate: true
+  fried_aubergine:
+    kcal_per_100g: 218
+    source: "USDA FDC 2710048 (FNDDS): Fried eggplant; nutrient 1008"
+    approximate: true
+  fried_dumplings:
+    kcal_per_100g: 192
+    source: "USDA FDC 2708705 (FNDDS): Wonton, dumpling or pot sticker, fried; nutrient 1008"
+    approximate: true
+  fried_lagman:
+    kcal_per_100g: 129
+    source: "USDA FDC 2708802 (FNDDS): Lo mein, with beef; nutrient 1008"
+    approximate: true
+  funchosa:
+    kcal_per_100g: 121
+    source: "USDA FDC 2708799 (FNDDS): Lo mein, meatless; nutrient 1008"
+    approximate: true
+  golubcy:
+    kcal_per_100g: 114
+    source: "USDA FDC 2706620 (FNDDS): Stuffed cabbage rolls with beef and rice; nutrient 1008"
+    approximate: true
+  greek_salad:
+    kcal_per_100g: 48
+    source: "USDA FDC 2709830 (FNDDS): Greek Salad, no dressing; nutrient 1008"
+    approximate: true
+  green_tea:
+    kcal_per_100g: 1
+    source: "USDA FDC 171917 (SR Legacy): Beverages, tea, green, brewed, regular; nutrient 1008"
+  grilled_vegetables:
+    kcal_per_100g: 67
+    source: "USDA FDC 2710028 (FNDDS): Ratatouille; nutrient 1008"
+    approximate: true
+  hvorost:
+    kcal_per_100g: 353
+    source: "USDA FDC 2708349 (FNDDS): Funnel cake with sugar; nutrient 1008"
+    approximate: true
+  icecream:
+    kcal_per_100g: 207
+    source: "USDA FDC 167575 (SR Legacy): Ice creams, vanilla; nutrient 1008"
+  irimshik:
+    kcal_per_100g: 150
+    source: "USDA FDC 170851 (SR Legacy): Cheese, ricotta, whole milk; nutrient 1008"
+    approximate: true
+  kazy:
+    kcal_per_100g: 175
+    source: "USDA FDC 175087 (SR Legacy): Game meat, horse, cooked, roasted; nutrient 1008"
+    approximate: true
+  kespe:
+    kcal_per_100g: 34
+    source: "USDA FDC 172906 (SR Legacy): Soup, beef noodle, canned, prepared with equal volume water; nutrient 1008"
+    approximate: true
+  khachapuri:
+    kcal_per_100g: 274
+    source: "USDA FDC 2708726 (FNDDS): Pastry, cheese-filled; nutrient 1008"
+    approximate: true
+  kirieshki_cheese:
+    kcal_per_100g: 465
+    source: "USDA FDC 172752 (SR Legacy): Croutons, seasoned; nutrient 1008"
+    approximate: true
+  kirieshki_shashlyk:
+    kcal_per_100g: 465
+    source: "USDA FDC 172752 (SR Legacy): Croutons, seasoned; nutrient 1008"
+    approximate: true
+  koktal:
+    kcal_per_100g: 162
+    source: "USDA FDC 174185 (SR Legacy): Fish, carp, cooked, dry heat; nutrient 1008"
+    approximate: true
+  korean_carrot:
+    kcal_per_100g: 212
+    source: "USDA FDC 2709661 (FNDDS): Carrots, raw, salad; nutrient 1008"
+    approximate: true
+  kurt:
+    kcal_per_100g: 325
+    source: "USDA FDC 172222 (SR Legacy): Cheese, dry white, queso seco; nutrient 1008"
+    approximate: true
+  kuyrdak:
+    kcal_per_100g: 133
+    source: "USDA FDC 2706474 (FNDDS): Beef and potatoes, no sauce; nutrient 1008"
+    approximate: true
+  kymyz:
+    kcal_per_100g: 52
+    source: "USDA FDC 2705394 (FNDDS): Kefir; nutrient 1008"
+    approximate: true
+  lemonade:
+    kcal_per_100g: 46
+    source: "USDA FDC 2710570 (FNDDS): Lemonade, fruit juice drink; nutrient 1008"
+    approximate: true
+  lentil_soup:
+    kcal_per_100g: 60
+    source: "USDA FDC 2707462 (FNDDS): Soup, lentil; nutrient 1008"
+    approximate: true
+  lulya_kebab:
+    kcal_per_100g: 283
+    source: "USDA FDC 172544 (SR Legacy): Lamb, ground, cooked, broiled; nutrient 1008"
+    approximate: true
+  malibu_salad:
+    kcal_per_100g: 228
+    source: "USDA FDC 2706801 (FNDDS): Chicken or turkey salad with egg; nutrient 1008"
+    approximate: true
+  manpar:
+    kcal_per_100g: 34
+    source: "USDA FDC 172906 (SR Legacy): Soup, beef noodle, canned, prepared with equal volume water; nutrient 1008"
+    approximate: true
+  meat_assorty:
+    kcal_per_100g: 251
+    source: "USDA FDC 170200 (SR Legacy): Beef, cured, corned beef, brisket, cooked; nutrient 1008"
+    approximate: true
+  meatball:
+    kcal_per_100g: 199
+    source: "USDA FDC 2706499 (FNDDS): Meat loaf made with beef; nutrient 1008"
+    approximate: true
+  multifruit:
+    kcal_per_100g: 50
+    source: "USDA FDC 2709316 (FNDDS): Fruit juice blend, 100% juice; nutrient 1008"
+    approximate: true
+  napoleon:
+    kcal_per_100g: 410
+    source: "USDA FDC 2708054 (FNDDS): Pastry, puff, custard or cream filled, iced or not iced; nutrient 1008"
+    approximate: true
+  naryn:
+    kcal_per_100g: 189
+    source: "USDA FDC 2706480 (FNDDS): Beef and noodles, no sauce; nutrient 1008"
+    approximate: true
+  nauryz_koje:
+    kcal_per_100g: 58
+    source: "USDA FDC 2709147 (FNDDS): Soup, barley; nutrient 1008"
+    approximate: true
+  nuggets:
+    kcal_per_100g: 307
+    source: "USDA FDC 2706092 (FNDDS): Chicken nuggets, NFS; nutrient 1008"
+    approximate: true
+  okroshka:
+    kcal_per_100g: 52
+    source: "USDA FDC 2705394 (FNDDS): Kefir; nutrient 1008"
+    approximate: true
+  olivie_salad:
+    kcal_per_100g: 157
+    source: "USDA FDC 2709532 (FNDDS): Potato salad with egg, made with mayonnaise; nutrient 1008"
+    approximate: true
+  orama_nan:
+    kcal_per_100g: 113
+    source: "USDA FDC 2708708 (FNDDS): Wonton, dumpling or pot sticker, steamed; nutrient 1008"
+    approximate: true
+  pahlava:
+    kcal_per_100g: 440
+    source: "USDA FDC 2708044 (FNDDS): Baklava; nutrient 1008"
+    approximate: true
+  pie:
+    kcal_per_100g: 296
+    source: "USDA FDC 2707993 (FNDDS): Pie, NFS; nutrient 1008"
+    approximate: true
+  pirojki:
+    kcal_per_100g: 260
+    source: "USDA FDC 2708738 (FNDDS): Turnover or hot pocket, pizza pocket, meat; nutrient 1008"
+    approximate: true
+  pizza:
+    kcal_per_100g: 268
+    source: "USDA FDC 170317 (SR Legacy): Pizza, cheese topping, regular crust, frozen, cooked; nutrient 1008"
+    approximate: true
+  plov:
+    kcal_per_100g: 146
+    source: "USDA FDC 2706489 (FNDDS): Beef and rice, no sauce; nutrient 1008"
+    approximate: true
+  pod_shuboi:
+    kcal_per_100g: 157
+    source: "USDA FDC 2709532 (FNDDS): Potato salad with egg, made with mayonnaise; nutrient 1008"
+    approximate: true
+  pop_corn:
+    kcal_per_100g: 498
+    source: "USDA FDC 2708221 (FNDDS): Popcorn, popped in oil, no butter added; nutrient 1008"
+  quesadilla:
+    kcal_per_100g: 316
+    source: "USDA FDC 2708590 (FNDDS): Quesadilla, NFS; nutrient 1008"
+    approximate: true
+  ramen:
+    kcal_per_100g: 127
+    source: "USDA FDC 2709153 (FNDDS): Ramen bowl, NFS; nutrient 1008"
+    approximate: true
+  rice_porridge:
+    kcal_per_100g: 144
+    source: "USDA FDC 2708416 (FNDDS): Rice, cooked, with milk; nutrient 1008"
+    approximate: true
+  rollton:
+    kcal_per_100g: 127
+    source: "USDA FDC 2709153 (FNDDS): Ramen bowl, NFS; nutrient 1008"
+    approximate: true
+  salad_mushrooms:
+    kcal_per_100g: 66
+    source: "USDA FDC 2709939 (FNDDS): Mushrooms, fresh, cooked, fat added, NS as to fat type; nutrient 1008"
+    approximate: true
+  salmon:
+    kcal_per_100g: 206
+    source: "USDA FDC 175168 (SR Legacy): Fish, salmon, Atlantic, farmed, cooked, dry heat; nutrient 1008"
+  samsa:
+    kcal_per_100g: 310
+    source: "USDA FDC 2708730 (FNDDS): Samosa; nutrient 1008"
+    approximate: true
+  sandwich:
+    kcal_per_100g: 213
+    source: "USDA FDC 2706965 (FNDDS): Ham sandwich on white, with cheese; nutrient 1008"
+    approximate: true
+  sausage:
+    kcal_per_100g: 322
+    source: "USDA FDC 174614 (SR Legacy): Frankfurter, beef, heated; nutrient 1008"
+    approximate: true
+  sausage_in_dough:
+    kcal_per_100g: 310
+    source: "USDA FDC 2707045 (FNDDS): Pig in a blanket; nutrient 1008"
+    approximate: true
+  shashlyk_beef:
+    kcal_per_100g: 207
+    source: "USDA FDC 171225 (SR Legacy): Beef, shoulder pot roast, boneless, separable lean and fat; nutrient 1008"
+    approximate: true
+  shashlyk_chicken:
+    kcal_per_100g: 176
+    source: "USDA FDC 2705968 (FNDDS): Chicken breast, grilled without sauce, skin not eaten; nutrient 1008"
+    approximate: true
+  shorpa:
+    kcal_per_100g: 48
+    source: "USDA FDC 171190 (SR Legacy): Soup, beef and vegetables, canned, ready-to-serve; nutrient 1008"
+    approximate: true
+  shubat:
+    kcal_per_100g: 61
+    source: "USDA FDC 2705385 (FNDDS): Milk, whole; nutrient 1008"
+    approximate: true
+  sirne:
+    kcal_per_100g: 129
+    source: "USDA FDC 2706522 (FNDDS): Lamb or mutton and potatoes with gravy; nutrient 1008"
+    approximate: true
+  sorpa:
+    kcal_per_100g: 48
+    source: "USDA FDC 171190 (SR Legacy): Soup, beef and vegetables, canned, ready-to-serve; nutrient 1008"
+    approximate: true
+  sweet_bun:
+    kcal_per_100g: 321
+    source: "USDA FDC 2707666 (FNDDS): Roll, sweet, no frosting; nutrient 1008"
+    approximate: true
+  syrniki:
+    kcal_per_100g: 224
+    source: "USDA FDC 2708341 (FNDDS): Crepe, NFS; nutrient 1008"
+    approximate: true
+  taba_nan:
+    kcal_per_100g: 311
+    source: "USDA FDC 2707613 (FNDDS): Bread, naan; nutrient 1008"
+    approximate: true
+  tea_with_milk:
+    kcal_per_100g: 51
+    source: "USDA FDC 2710506 (FNDDS): Tea, hot, with milk; nutrient 1008"
+    approximate: true
+  tiramisu:
+    kcal_per_100g: 353
+    source: "USDA FDC 2705702 (FNDDS): Tiramisu; nutrient 1008"
+    approximate: true
+  toast:
+    kcal_per_100g: 293
+    source: "USDA FDC 2707599 (FNDDS): Bread, white, toasted; nutrient 1008"
+  tom_yam:
+    kcal_per_100g: 39
+    source: "USDA FDC 2707136 (FNDDS): Soup, hot and sour; nutrient 1008"
+    approximate: true
+  tongue_salad:
+    kcal_per_100g: 261
+    source: "USDA FDC 2706749 (FNDDS): Beef salad; nutrient 1008"
+    approximate: true
+  tuc:
+    kcal_per_100g: 510
+    source: "USDA FDC 174982 (SR Legacy): Crackers, standard snack-type, regular; nutrient 1008"
+    approximate: true
+  udon:
+    kcal_per_100g: 131
+    source: "USDA FDC 168909 (SR Legacy): Noodles, japanese, somen, cooked; nutrient 1008"
+    approximate: true
+  vinegret:
+    kcal_per_100g: 65
+    source: "USDA FDC 2710071 (FNDDS): Beets, pickled; nutrient 1008"
+    approximate: true
+  water:
+    kcal_per_100g: 0
+    source: "USDA FDC 2710707 (FNDDS): Water, tap; nutrient 1008"
+  zhal_zhaya:
+    kcal_per_100g: 175
+    source: "USDA FDC 175087 (SR Legacy): Game meat, horse, cooked, roasted; nutrient 1008"
+    approximate: true
+  zhent:
+    kcal_per_100g: 516
+    source: "USDA FDC 169588 (SR Legacy): Candies, sesame crunch; nutrient 1008"
+    approximate: true
+  bun:
+    kcal_per_100g: 267
+    source: "USDA FDC 2707598 (FNDDS): Bread, white; nutrient 1008"
+    approximate: true
+  sachima:
+    kcal_per_100g: 417
+    source: "USDA FDC 2708113 (FNDDS): Cereal or granola bar, with rice cereal; nutrient 1008"
+    approximate: true
+  fired_dough_twist:
+    kcal_per_100g: 434
+    source: "USDA FDC 2708063 (FNDDS): Doughnut, cake type, plain; nutrient 1008"
+    approximate: true

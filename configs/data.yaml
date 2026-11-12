@@ -7,3 +7,16 @@ energy_density_path: configs/energy_density.yaml
 processed_path: data/processed/observations.parquet
 seed: 42
 minimum_class_size: 20
+# Second source: Food Portion Benchmark (ISSAI, CC BY-NC 4.0). YOLO boxes with measured grams, no coin.
+# hf download issai/Food_Portion_Benchmark --repo-type dataset --include "FPB_Dataset/RGB/*" --local-dir data/raw/fpb
+fpb:
+  raw_root: data/raw/fpb/FPB_Dataset/RGB
+  revision: 53fcacf4b9dbe24c1c6ffa5a2cdb9d8c502e482f
+  processed_path: data/processed/fpb-observations.parquet
+  # FPB names that mean a different food than the ECUSTFD class of the same name, and two typos.
+  class_aliases:
+    bread: rye_bread
+    bun: sweet_bun
+    egg: fried_egg
+    lentiil_soup: lentil_soup
+    pomergranate_juice: pomegranate_juice
