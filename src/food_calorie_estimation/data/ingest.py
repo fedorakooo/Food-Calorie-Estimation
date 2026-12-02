@@ -19,6 +19,8 @@ _FILENAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _NON_FOOD_LABELS = frozenset({"coin"})
+_BOX_COLUMNS = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
+_COIN_COLUMNS = ("coin_xmin", "coin_ymin", "coin_xmax", "coin_ymax")
 
 
 @dataclass
@@ -31,9 +33,11 @@ class AuditReport:
     exclusion_counts: Counter[str] = field(default_factory=Counter)
     class_counts: Counter[str] = field(default_factory=Counter)
     split_counts: Counter[str] = field(default_factory=Counter)
+    split_group_counts: dict[str, int] = field(default_factory=dict)
     missing_images: list[str] = field(default_factory=list)
     unreadable_images: list[str] = field(default_factory=list)
     duplicate_image_hashes: dict[str, list[str]] = field(default_factory=dict)
+    coin_count_exceptions: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return JSON-compatible audit details with deterministic ordering."""
@@ -45,10 +49,24 @@ class AuditReport:
             "exclusion_counts": dict(sorted(self.exclusion_counts.items())),
             "class_counts": dict(sorted(self.class_counts.items())),
             "split_counts": dict(sorted(self.split_counts.items())),
+            "split_group_counts": dict(sorted(self.split_group_counts.items())),
             "missing_images": self.missing_images,
             "unreadable_images": self.unreadable_images,
             "duplicate_image_hashes": self.duplicate_image_hashes,
+            "coin_count_exceptions": dict(sorted(self.coin_count_exceptions.items())),
         }
+
+
+def load_energy_density_cv(path: Path, reviewed_cv: float, approximate_cv: float) -> dict[str, float]:
+    """Return the simulated energy-density spread per class: wider for entries marked approximate."""
+
+    with path.open(encoding="utf-8") as stream:
+        classes = (yaml.safe_load(stream) or {}).get("classes", {})
+    return {
+        str(food_class): approximate_cv if entry.get("approximate") else reviewed_cv
+        for food_class, entry in classes.items()
+        if isinstance(entry, dict) and entry.get("kcal_per_100g") is not None
+    }
 
 
 def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
@@ -61,7 +79,7 @@ def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
 
 
 def load_energy_density(path: Path) -> dict[str, float]:
-    """Load only reviewed positive kcal-per-100-g entries from a YAML mapping."""
+    """Load only reviewed non-negative kcal-per-100-g entries from a YAML mapping."""
 
     with path.open(encoding="utf-8") as stream:
         data = yaml.safe_load(stream) or {}
@@ -77,8 +95,8 @@ def load_energy_density(path: Path) -> dict[str, float]:
         if value is None:
             continue
         density = float(value)
-        if density <= 0:
-            raise ValueError(f"energy density for {food_class!r} must be positive")
+        if density < 0:
+            raise ValueError(f"energy density for {food_class!r} must not be negative")
         if not entry.get("source"):
             raise ValueError(f"energy density for {food_class!r} requires a source")
         densities[str(food_class)] = density
@@ -120,13 +138,40 @@ def _image_metadata(image_path: Path) -> tuple[int, int, str]:
     return width, height, digest
 
 
-def _food_labels(annotation_path: Path) -> list[str]:
+Box = tuple[float, float, float, float]
+
+
+def _object_box(node: element_tree.Element) -> Box | None:
+    """Return a VOC bounding box, or None when it is absent, malformed, or degenerate."""
+
+    try:
+        xmin, ymin, xmax, ymax = (
+            float(node.findtext(f"bndbox/{tag}") or "") for tag in ("xmin", "ymin", "xmax", "ymax")
+        )
+    except ValueError:
+        return None
+    if xmax <= xmin or ymax <= ymin:
+        return None
+    return xmin, ymin, xmax, ymax
+
+
+def read_annotation_objects(annotation_path: Path) -> tuple[list[tuple[str, Box | None]], list[Box]]:
+    """Return (food label, box) pairs and the boxes of reference coins from one VOC file."""
+
     root = element_tree.parse(annotation_path).getroot()
-    return [
-        name.text.strip()
-        for name in root.findall("object/name")
-        if name.text and name.text.strip() not in _NON_FOOD_LABELS
-    ]
+    foods: list[tuple[str, Box | None]] = []
+    coins: list[Box] = []
+    for node in root.findall("object"):
+        label = (node.findtext("name") or "").strip()
+        if not label:
+            continue
+        box = _object_box(node)
+        if label.lower() in _NON_FOOD_LABELS:
+            if box is not None:
+                coins.append(box)
+        else:
+            foods.append((label, box))
+    return foods, coins
 
 
 def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
@@ -153,8 +198,11 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
             continue
 
         image_path = images_root / filename
-        labels = _food_labels(annotation_path)
+        labels, coins = read_annotation_objects(annotation_path)
         report.food_objects_seen += len(labels)
+        if len(coins) != 1:
+            report.coin_count_exceptions[filename] = len(coins)
+        coin_box = coins[0] if coins else (None, None, None, None)
         if not image_path.is_file():
             report.missing_images.append(filename)
             report.exclusion_counts["missing_image"] += len(labels)
@@ -167,11 +215,13 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
             continue
         image_hash_paths.setdefault(image_hash, []).append(filename)
 
-        for object_index, raw_label in enumerate(labels):
+        for object_index, (raw_label, box) in enumerate(labels):
             food_class = raw_label.lower().replace(" ", "_")
             mass_g = mass_records.get((portion_id, food_class))
             density = densities.get(food_class)
-            if mass_g is None:
+            if box is None:
+                exclusion_reason = "missing_bounding_box"
+            elif mass_g is None:
                 exclusion_reason = "missing_mass_record"
             elif density is None:
                 exclusion_reason = "missing_energy_density"
@@ -208,6 +258,10 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
                     "image_width": width,
                     "image_height": height,
                     "image_sha256": image_hash,
+                    "has_portion_label": box is not None and mass_g is not None,
+                    "n_food_objects": len(labels),
+                    **dict(zip(_BOX_COLUMNS, box or (None, None, None, None), strict=True)),
+                    **dict(zip(_COIN_COLUMNS, coin_box, strict=True)),
                 }
             )
     report.duplicate_image_hashes = {
