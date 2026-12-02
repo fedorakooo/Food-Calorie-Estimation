@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "demo",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "food_calorie_estimation.demo.app", "--port", "7860"],
+      "port": 7860
+    }
+  ]
+}
