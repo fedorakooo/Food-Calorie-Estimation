@@ -16,10 +16,18 @@ from food_calorie_estimation.pipelines.extract_features import (
     backbone_spec,
     load_feature_store,
     load_labelled_observations,
+    load_recognition_observations,
     portion_settings,
 )
 from food_calorie_estimation.pipelines.train_vision import _records
-from food_calorie_estimation.portion_model import MODES, Hyperparameters, PortionModel, fit_mode
+from food_calorie_estimation.portion_model import (
+    MODES,
+    ClassifierRows,
+    FitDiagnostics,
+    Hyperparameters,
+    PortionModel,
+    fit_mode,
+)
 from food_calorie_estimation.vision.calibration import classification_metrics
 from food_calorie_estimation.vision.classifier import softmax
 from food_calorie_estimation.vision.geometry import (
@@ -29,6 +37,26 @@ from food_calorie_estimation.vision.geometry import (
     scaled_geometry,
     unscaled_geometry,
 )
+
+
+@dataclass(frozen=True)
+class RecognitionRows:
+    """Food items with a class and a box but no measured mass; they train the classifier only."""
+
+    observations: pd.DataFrame
+    targets: np.ndarray
+    groups: np.ndarray
+    sources: np.ndarray
+    embeddings: dict[str, np.ndarray]
+    usable: dict[str, np.ndarray]
+
+    def split(self, name: str) -> np.ndarray:
+        mask: np.ndarray = self.observations.recognition_split.eq(name).to_numpy()
+        return mask
+
+    def rows(self, mode: str, chosen: np.ndarray) -> np.ndarray:
+        usable = self.usable.get(mode, np.zeros(len(self.targets), dtype=bool))
+        return np.flatnonzero(chosen & usable)
 
 
 @dataclass(frozen=True)
@@ -45,6 +73,7 @@ class PortionDataset:
     embeddings: dict[str, np.ndarray]
     geometry: dict[str, np.ndarray]
     usable: dict[str, np.ndarray]
+    recognition: RecognitionRows | None = None
 
     def split(self, name: str) -> np.ndarray:
         mask: np.ndarray = self.observations.split.eq(name).to_numpy()
@@ -79,8 +108,24 @@ def load_portion_dataset(data_config: DataConfig, model_config: ModelConfig) -> 
     has_scale = np.isfinite(scaled).all(axis=1)
     # A whole frame cannot tell two foods apart, so the image mode covers single-item frames only.
     single_item = observations.n_food_objects.eq(1).to_numpy()
-    labels = tuple(sorted(observations.food_class.unique()))
+    extra = load_recognition_observations(data_config)
+    labels = tuple(sorted(set(observations.food_class) | set(extra.food_class)))
     label_index = {label: index for index, label in enumerate(labels)}
+    recognition: RecognitionRows | None = None
+    if len(extra):
+        extra = extra.reset_index(drop=True)
+        extra_single = extra.n_food_objects.eq(1).to_numpy()
+        recognition = RecognitionRows(
+            observations=extra,
+            targets=extra.food_class.map(label_index).to_numpy(dtype=int),
+            groups=extra.group_id.to_numpy().astype(str),
+            sources=extra.source_dataset.to_numpy().astype(str),
+            embeddings={
+                "box": store.crops_for(extra.sample_id),
+                "image": store.images_for(extra.image_path, extra_single),
+            },
+            usable={"box": np.ones(len(extra), dtype=bool), "image": extra_single},
+        )
     return PortionDataset(
         observations=observations,
         labels=labels,
@@ -101,17 +146,46 @@ def load_portion_dataset(data_config: DataConfig, model_config: ModelConfig) -> 
             "box": np.ones(len(observations), dtype=bool),
             "image": single_item,
         },
+        recognition=recognition,
     )
 
 
-def class_domains(dataset: PortionDataset) -> np.ndarray:
-    """Index of the data source that contributes most rows to each class."""
+def class_domains(dataset: PortionDataset, unweighed_source: str | None = None) -> np.ndarray:
+    """Index of the data source that contributes most weighed rows to each class.
+
+    A class without any weighed row is weighed by the regressor of `unweighed_source`;
+    without one such classes get -1, which fitting rejects.
+    """
 
     names = sorted(set(dataset.sources.tolist()))
     counts = np.zeros((len(dataset.labels), len(names)), dtype=int)
     np.add.at(counts, (dataset.targets, np.searchsorted(names, dataset.sources)), 1)
-    domains: np.ndarray = counts.argmax(axis=1)
+    fallback = -1
+    if unweighed_source is not None:
+        if unweighed_source not in names:
+            raise ValueError(f"unweighed_class_mass_source {unweighed_source!r} has no weighed rows; known: {names}")
+        fallback = names.index(unweighed_source)
+    domains: np.ndarray = np.where(counts.sum(axis=1) > 0, counts.argmax(axis=1), fallback)
     return domains
+
+
+def unweighed_classes(dataset: PortionDataset) -> list[str]:
+    """Classes known from photos only: no weighed portion of them exists in any split."""
+
+    weighed = np.bincount(dataset.targets, minlength=len(dataset.labels)) > 0
+    return [label for label, flag in zip(dataset.labels, weighed, strict=True) if not flag]
+
+
+def classifier_rows(dataset: PortionDataset, mode: str, chosen: np.ndarray | None) -> ClassifierRows | None:
+    """The classifier-only rows usable by `mode` among `chosen` (None when there are none)."""
+
+    if dataset.recognition is None or chosen is None:
+        return None
+    recognition = dataset.recognition
+    rows = recognition.rows(mode, chosen)
+    if not len(rows):
+        return None
+    return ClassifierRows(recognition.embeddings[mode][rows], recognition.targets[rows], recognition.groups[rows])
 
 
 def fit_portion_model(
@@ -121,13 +195,27 @@ def fit_portion_model(
     seed: int,
     metadata: dict[str, object] | None = None,
     modes: tuple[str, ...] = MODES,
+    recognition_fit: np.ndarray | None = None,
+    unweighed_source: str | None = None,
+    shared_mass_head: bool = False,
 ) -> tuple[PortionModel, dict[str, dict[str, object]]]:
-    """Fit the requested modes on the `fit` rows and report cross-fitted (out-of-fold) diagnostics."""
+    """Fit the requested modes on the `fit` rows and report cross-fitted (out-of-fold) diagnostics.
+
+    `recognition_fit` selects classifier-only rows; they join every mode that can use them.
+    Classes never weighed are weighed from the image by the regressor of `unweighed_source`,
+    or by the single regressor of all sources when `shared_mass_head` is set.
+    """
 
     fitted_modes = {}
     diagnostics: dict[str, dict[str, object]] = {}
-    domains = class_domains(dataset)
+    if shared_mass_head:
+        domains = np.zeros(len(dataset.labels), dtype=int)
+    else:
+        domains = class_domains(dataset, unweighed_source)
+    if np.any(domains < 0):
+        raise ValueError("classes without weighed portions need portion_model.unweighed_class_mass_source")
     for mode in modes:
+        extra = classifier_rows(dataset, mode, recognition_fit)
         model, oof = fit_mode(
             mode,
             dataset.labels,
@@ -141,6 +229,7 @@ def fit_portion_model(
             hyper,
             seed,
             domains,
+            extra,
         )
         fitted_modes[mode] = model
         targets = dataset.targets[oof.rows]
@@ -174,7 +263,41 @@ def fit_portion_model(
                 for chosen in [dataset.sources[oof.rows] == source]
             },
         }
+        if oof.leave_class_out_log_mass is not None:
+            # How well this regressor weighs a dish it never saw on a scale (classes held out as wholes).
+            diagnostics[mode]["leave_class_out_by_source"] = _leave_class_out_summary(dataset, oof)
+        if extra is not None and oof.extra_oof_logits is not None and dataset.recognition is not None:
+            assert recognition_fit is not None
+            extra_sources = dataset.recognition.sources[dataset.recognition.rows(mode, recognition_fit)]
+            correct = oof.extra_oof_logits.argmax(axis=1) == extra.targets
+            diagnostics[mode]["classifier_only_rows"] = int(len(extra.targets))
+            diagnostics[mode]["out_of_fold_classifier_only_by_source"] = {
+                source: {"rows": int(chosen.sum()), "accuracy": float(correct[chosen].mean())}
+                for source in sorted(set(extra_sources.tolist()))
+                for chosen in [extra_sources == source]
+            }
     return PortionModel(dataset.labels, fitted_modes, dict(metadata or {})), diagnostics
+
+
+def _leave_class_out_summary(dataset: PortionDataset, oof: FitDiagnostics) -> dict[str, dict[str, float]]:
+    """Mass error per source when the row's class was held out of the regressor, next to the usual error."""
+
+    assert oof.leave_class_out_log_mass is not None
+    sources = dataset.sources[oof.rows]
+    grams = np.exp(dataset.log_mass[oof.rows])
+    unseen = np.exp(oof.leave_class_out_log_mass)
+    seen = np.exp(oof.oof_log_mass)
+    summary: dict[str, dict[str, float]] = {}
+    for source in sorted(set(sources.tolist())):
+        chosen = sources == source
+        summary[source] = {
+            "rows": int(chosen.sum()),
+            "classes": int(len(np.unique(dataset.targets[oof.rows][chosen]))),
+            "mass_mae_g": float(np.abs(unseen[chosen] - grams[chosen]).mean()),
+            "seen_class_mass_mae_g": float(np.abs(seen[chosen] - grams[chosen]).mean()),
+            "mass_median_absolute_percentage_error": float(np.median(np.abs(unseen[chosen] / grams[chosen] - 1))),
+        }
+    return summary
 
 
 def density_cv(data_config: DataConfig, settings: PortionModelSettings) -> dict[str, float]:
@@ -190,6 +313,13 @@ def fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndar
     return mask
 
 
+def recognition_fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndarray | None:
+    if dataset.recognition is None:
+        return None
+    mask: np.ndarray = dataset.recognition.observations.recognition_split.isin(list(settings.fit_splits)).to_numpy()
+    return mask
+
+
 def train_portion(
     data_config: DataConfig,
     model_config: ModelConfig,
@@ -202,6 +332,7 @@ def train_portion(
 
     settings = portion_settings(model_config)
     dataset = load_portion_dataset(data_config, model_config)
+    recognition_sources = sorted(set(dataset.recognition.sources.tolist())) if dataset.recognition is not None else []
     metadata: dict[str, object] = {
         "model_version": settings.version,
         "backbone": settings.backbone.model_dump(),
@@ -221,6 +352,11 @@ def train_portion(
         "seed": experiment.seed,
         "source_dataset": data_config.dataset_name,
         "source_datasets": sorted(set(dataset.sources.tolist())),
+        "classifier_only_source_datasets": recognition_sources,
+        # Weighed from the image by the regressor of `unweighed_mass_source`, with leave-class-out spread.
+        "unweighed_mass_classes": unweighed_classes(dataset),
+        "unweighed_mass_source": settings.unweighed_class_mass_source if settings.mass_heads == "per_source" else None,
+        "mass_heads": settings.mass_heads,
     }
     model, diagnostics = fit_portion_model(
         dataset,
@@ -228,6 +364,9 @@ def train_portion(
         hyperparameters(settings),
         experiment.seed,
         metadata,
+        recognition_fit=recognition_fit_mask(dataset, settings),
+        unweighed_source=settings.unweighed_class_mass_source,
+        shared_mass_head=settings.mass_heads == "shared",
     )
     model.save(artifact_path.with_suffix(".npz"), artifact_path)
 

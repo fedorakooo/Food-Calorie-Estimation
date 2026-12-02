@@ -23,6 +23,7 @@ from food_calorie_estimation.pipelines.train_portion import (
     fit_portion_model,
     hyperparameters,
     load_portion_dataset,
+    recognition_fit_mask,
 )
 from food_calorie_estimation.pipelines.train_portion import (
     density_cv as class_density_cv,
@@ -30,6 +31,7 @@ from food_calorie_estimation.pipelines.train_portion import (
 from food_calorie_estimation.portion_model import MODES, PortionModel, ResidualPool, group_folds, view_pairs
 from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, DensityCv, simulate_portion_calories
 from food_calorie_estimation.vision.calibration import classification_metrics
+from food_calorie_estimation.vision.classifier import softmax
 
 _CHUNK_ROWS = 256
 _MASS_DRAWS = 2_000
@@ -474,7 +476,14 @@ def cross_validate(
     for fold in range(hyper.folds):
         fitted = outer != fold
         model, _ = fit_portion_model(
-            dataset, fitted, hyper, experiment.seed, modes=tuple(sorted(set(primaries.values())))
+            dataset,
+            fitted,
+            hyper,
+            experiment.seed,
+            modes=tuple(sorted(set(primaries.values()))),
+            recognition_fit=recognition_fit_mask(dataset, settings),
+            unweighed_source=settings.unweighed_class_mass_source,
+            shared_mass_head=settings.mass_heads == "shared",
         )
         for source in sources:
             primary = primaries[source]
@@ -545,6 +554,40 @@ def cross_validate(
     return results
 
 
+def recognition_metrics(model: PortionModel, dataset: PortionDataset, split: str = "test") -> dict[str, object]:
+    """Classification on classifier-only rows of one split, per source and mode (no mass is known there).
+
+    Accuracy counts the exact class among all labels; `top5_accuracy` whether it is among the five likeliest.
+    """
+
+    recognition = dataset.recognition
+    if recognition is None:
+        return {}
+    chosen = recognition.split(split)
+    result: dict[str, object] = {}
+    for source in sorted(set(recognition.sources[chosen].tolist())):
+        per_mode: dict[str, object] = {}
+        for mode in ("box", "image"):
+            if mode not in model.modes:
+                continue
+            rows = recognition.rows(mode, chosen & (recognition.sources == source))
+            if not len(rows):
+                continue
+            logits = model.modes[mode].classifier.logits(recognition.embeddings[mode][rows])
+            probabilities = softmax(logits, model.modes[mode].classifier.temperature)
+            targets = recognition.targets[rows]
+            top5 = np.argsort(probabilities, axis=1)[:, ::-1][:, :5]
+            per_mode[mode] = {
+                "rows": int(len(rows)),
+                "classes": int(len(np.unique(targets))),
+                **classification_metrics(probabilities, targets),
+                "top5_accuracy": float((top5 == targets[:, None]).any(axis=1).mean()),
+            }
+        if per_mode:
+            result[source] = per_mode
+    return result
+
+
 def evaluate_portion(
     data_config: DataConfig,
     model_config: ModelConfig,
@@ -608,6 +651,8 @@ def evaluate_portion(
         "bootstrap": "percentile cluster bootstrap over source groups, 2000 resamples, 95 % level",
         "test": holdouts[primary_source],
         "test_other_sources": {source: value for source, value in holdouts.items() if source != primary_source},
+        "test_classifier_only": recognition_metrics(model, dataset),
+        "unweighed_mass_classes": model.metadata.get("unweighed_mass_classes", []),
     }
     if cross_validation:
         folds = cross_validate(dataset, model_config, energy_density, experiment, density_cv)

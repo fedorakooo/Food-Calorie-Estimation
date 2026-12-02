@@ -34,6 +34,25 @@ class Hyperparameters:
 
 
 @dataclass(frozen=True)
+class UnseenResiduals:
+    """Log-mass residuals of a regressor that never saw a weighed portion of the row's class.
+
+    Classes known only from photos without a weight get their mass from the same image
+    regressor as every other class, but its error on a dish it was never shown on a scale
+    is larger. These leave-class-out residuals (with the domain of each) are what a draw
+    for such a class adds to the image estimate.
+    """
+
+    values: np.ndarray
+    domains: np.ndarray
+    classes: np.ndarray
+
+    def __post_init__(self) -> None:
+        if not len(self.values) or len(self.values) != len(self.domains) or not np.all(np.isfinite(self.values)):
+            raise ValueError("unseen-class residuals need one finite value and one domain each")
+
+
+@dataclass(frozen=True)
 class ResidualPool:
     """Held-out log-mass residuals with the true class of each, for class-aware resampling.
 
@@ -43,12 +62,14 @@ class ResidualPool:
     otherwise. Classes with little evidence therefore fall back to the pooled spread.
     The fallback pool is restricted to the classes of the same domain (data source):
     weighed whole fruit and plated cooked dishes have very different error spreads.
+    Classes flagged in `unseen.classes` (never weighed) draw from the leave-class-out pool.
     """
 
     values: np.ndarray
     classes: np.ndarray
     class_weights: np.ndarray
     class_domains: np.ndarray
+    unseen: UnseenResiduals | None = None
 
     @classmethod
     def build(
@@ -59,6 +80,7 @@ class ResidualPool:
         n_classes: int,
         prior_groups: float,
         class_domains: np.ndarray | None = None,
+        unseen: UnseenResiduals | None = None,
     ) -> ResidualPool:
         if prior_groups < 0:
             raise ValueError("residual_prior_groups must be non-negative")
@@ -72,7 +94,11 @@ class ResidualPool:
             count = len(np.unique(groups[classes == index]))
             weights[index] = count / (count + prior_groups) if count and np.isfinite(prior_groups) else 0.0
         order = np.argsort(values, kind="stable")
-        return cls(np.asarray(values, dtype=float)[order], np.asarray(classes, dtype=int)[order], weights, domains)
+        if unseen is not None and unseen.classes.shape != (n_classes,):
+            raise ValueError("unseen-class flags need one entry per class")
+        return cls(
+            np.asarray(values, dtype=float)[order], np.asarray(classes, dtype=int)[order], weights, domains, unseen
+        )
 
     def sample(self, rng: np.random.Generator, chosen: np.ndarray) -> np.ndarray:
         """Draw one residual per simulated class index in `chosen`."""
@@ -90,6 +116,13 @@ class ResidualPool:
         for index in np.unique(chosen[own]):
             selected = own & (chosen == index)
             draws[selected] = rng.choice(self.values[self.classes == index], size=int(selected.sum()), replace=True)
+        if self.unseen is not None:
+            never_weighed = self.unseen.classes[chosen]
+            for domain in np.unique(self.class_domains[chosen[never_weighed]]):
+                selected = never_weighed & (self.class_domains[chosen] == domain)
+                pool = self.unseen.values[self.unseen.domains == domain]
+                pool = pool if len(pool) else self.unseen.values
+                draws[selected] = rng.choice(pool, size=int(selected.sum()), replace=True)
         return draws
 
 
@@ -115,6 +148,8 @@ class MassExperts:
         penalties: np.ndarray,
         standardize: np.ndarray,
     ) -> MassExperts:
+        if np.any(np.asarray(class_domains) < 0):
+            raise ValueError("every class needs a mass domain, including classes that were never weighed")
         row_domains = class_domains[targets]
         heads = {
             int(domain): fit_ridge_head(
@@ -125,6 +160,8 @@ class MassExperts:
         return cls(heads, np.asarray(class_domains, dtype=int))
 
     def predict(self, features: np.ndarray, probabilities: np.ndarray) -> np.ndarray:
+        """Blend the domain regressors by the probability mass of each domain's classes (in log grams)."""
+
         domains = sorted(self.heads)
         if len(domains) == 1:
             return self.heads[domains[0]].predict(features)
@@ -160,11 +197,30 @@ class ModeModel:
 
 @dataclass(frozen=True)
 class FitDiagnostics:
-    """Out-of-fold quantities for the fitted rows; each comes from a model that never saw the row's group."""
+    """Out-of-fold quantities for the fitted rows; each comes from a model that never saw the row's group.
+
+    `extra_oof_logits` covers the classifier-only rows passed to `fit_mode`, in their order.
+    """
 
     rows: np.ndarray
     oof_logits: np.ndarray
     oof_log_mass: np.ndarray
+    extra_oof_logits: np.ndarray | None = None
+    # Log-mass prediction for each fit row from a regressor that saw no weighed row of its class.
+    leave_class_out_log_mass: np.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class ClassifierRows:
+    """Food items with a known class but no weighed mass: they train and calibrate the classifier only."""
+
+    embeddings: np.ndarray
+    targets: np.ndarray
+    groups: np.ndarray
+
+    def __post_init__(self) -> None:
+        if not (len(self.embeddings) == len(self.targets) == len(self.groups)):
+            raise ValueError("classifier rows need one target and one group per embedding")
 
 
 def view_pairs(units: np.ndarray, seed: int) -> np.ndarray:
@@ -255,6 +311,7 @@ def fit_mode(
     hyper: Hyperparameters,
     seed: int,
     class_domains: np.ndarray | None = None,
+    extra: ClassifierRows | None = None,
 ) -> tuple[ModeModel, FitDiagnostics]:
     """Fit heads on all `fit` rows and calibrate them by group-wise cross-fitting.
 
@@ -262,6 +319,9 @@ def fit_mode(
     models that never saw its source group. Those drive the temperature and the residual
     pools, so no data has to be set aside for calibration and the final heads use it all.
     The regressor is trained on out-of-fold class probabilities to match inference.
+    `extra` rows (class known, mass unknown) join the classifier and its temperature only.
+    Classes without a weighed fit row still get a mass from the image regressor of their
+    domain (`class_domains` must name one); their spread comes from leave-class-out residuals.
     """
 
     rows = np.flatnonzero(fit)
@@ -269,41 +329,99 @@ def fit_mode(
         raise ValueError("fitting requires at least one row")
     inverse = hyper.classifier_inverse_regularization
     penalties, standardize = _regularization(mode, len(labels), embeddings.shape[1], hyper)
-    folds = group_folds(groups[rows], hyper.folds, seed)
+    class_embeddings, class_targets, class_groups = embeddings[rows], targets[rows], groups[rows].astype(str)
+    if extra is not None and len(extra.targets):
+        class_embeddings = np.vstack([class_embeddings, np.asarray(extra.embeddings, dtype=float)])
+        class_targets = np.concatenate([class_targets, np.asarray(extra.targets, dtype=int)])
+        class_groups = np.concatenate([class_groups, np.asarray(extra.groups).astype(str)])
+    class_folds = group_folds(class_groups, hyper.folds, seed)
+    folds = class_folds[: len(rows)]
 
-    oof_logits = np.zeros((len(rows), len(labels)))
+    class_oof_logits = np.zeros((len(class_targets), len(labels)))
     for fold in range(hyper.folds):
-        fold_head = _fit_classifier(embeddings[rows[folds != fold]], targets[rows[folds != fold]], labels, inverse)
-        oof_logits[folds == fold] = fold_head.logits(embeddings[rows[folds == fold]])
+        inside = class_folds != fold
+        fold_head = _fit_classifier(class_embeddings[inside], class_targets[inside], labels, inverse)
+        class_oof_logits[~inside] = fold_head.logits(class_embeddings[~inside])
+    oof_logits = class_oof_logits[: len(rows)]
     oof_probabilities = softmax(oof_logits)
     features = mass_features(mode, oof_probabilities, geometry[rows], embeddings[rows])
     domains = np.zeros(len(labels), dtype=int) if class_domains is None else np.asarray(class_domains, dtype=int)
     oof_log_mass = np.zeros(len(rows))
     for fold in range(hyper.folds):
         inside = folds != fold
+        if inside.all():
+            continue
         fold_mass = MassExperts.fit(
             features[inside], log_mass[rows][inside], targets[rows][inside], domains, penalties, standardize
         )
         oof_log_mass[~inside] = fold_mass.predict(features[~inside], oof_probabilities[~inside])
+    unseen_log_mass = _leave_class_out_log_mass(
+        features, log_mass[rows], targets[rows], oof_probabilities, domains, penalties, standardize, hyper.folds, seed
+    )
 
-    classifier = _fit_classifier(embeddings[rows], targets[rows], labels, inverse)
+    classifier = _fit_classifier(class_embeddings, class_targets, labels, inverse)
     mass = MassExperts.fit(features, log_mass[rows], targets[rows], domains, penalties, standardize)
-    temperature = fit_temperature(oof_logits, targets[rows])
+    temperature = fit_temperature(class_oof_logits, class_targets)
     calibrated = SoftmaxHead(
         labels, classifier.mean, classifier.scale, classifier.weights, classifier.bias, temperature
     )
     residual = log_mass[rows] - oof_log_mass
-    prior = hyper.residual_prior_groups
-    single = ResidualPool.build(residual, targets[rows], groups[rows], len(labels), prior, class_domains)
+    never_weighed = np.bincount(targets[rows], minlength=len(labels)) == 0
+    unseen = None
+    if never_weighed.any():
+        if unseen_log_mass is None:
+            raise ValueError("classes without weighed rows need at least two weighed classes to estimate their error")
+        unseen = UnseenResiduals(log_mass[rows] - unseen_log_mass, domains[targets[rows]], never_weighed)
+    prior_groups = hyper.residual_prior_groups
+    single = ResidualPool.build(residual, targets[rows], groups[rows], len(labels), prior_groups, class_domains, unseen)
     pairs = view_pairs(units[rows], seed)
     if len(pairs):
         first = pairs[:, 0]
         paired = ResidualPool.build(
-            residual[pairs].mean(axis=1), targets[rows][first], groups[rows][first], len(labels), prior, class_domains
+            residual[pairs].mean(axis=1),
+            targets[rows][first],
+            groups[rows][first],
+            len(labels),
+            prior_groups,
+            class_domains,
+            # A class-level bias does not average out over views, so pairs keep the single-frame pool.
+            unseen,
         )
     else:
         paired = single
-    return ModeModel(calibrated, mass, single, paired), FitDiagnostics(rows, oof_logits, oof_log_mass)
+    extra_logits = class_oof_logits[len(rows) :] if extra is not None else None
+    diagnostics = FitDiagnostics(rows, oof_logits, oof_log_mass, extra_logits, unseen_log_mass)
+    return ModeModel(calibrated, mass, single, paired), diagnostics
+
+
+def _leave_class_out_log_mass(
+    features: np.ndarray,
+    log_mass: np.ndarray,
+    targets: np.ndarray,
+    probabilities: np.ndarray,
+    domains: np.ndarray,
+    penalties: np.ndarray,
+    standardize: np.ndarray,
+    folds: int,
+    seed: int,
+) -> np.ndarray | None:
+    """Predict each row with a regressor fitted without any row of its class (None if under two classes).
+
+    Classes are split into folds as whole units, which mimics a dish the regressor was never
+    shown on a scale. The class probabilities stay out-of-fold as at inference, where the
+    classifier does know such a dish from photos.
+    """
+
+    n_classes = len(np.unique(targets))
+    if n_classes < 2:
+        return None
+    class_folds = group_folds(targets.astype(str), min(folds, n_classes), seed + 1)
+    predictions = np.zeros(len(targets))
+    for fold in np.unique(class_folds):
+        inside = class_folds != fold
+        head = MassExperts.fit(features[inside], log_mass[inside], targets[inside], domains, penalties, standardize)
+        predictions[~inside] = head.predict(features[~inside], probabilities[~inside])
+    return predictions
 
 
 @dataclass(frozen=True)
@@ -340,6 +458,15 @@ class PortionModel:
                     },
                 }
             )
+            if model.residuals.unseen is not None:
+                unseen = model.residuals.unseen
+                arrays.update(
+                    {
+                        f"{mode}/unseen_values": unseen.values,
+                        f"{mode}/unseen_domains": unseen.domains,
+                        f"{mode}/unseen_classes": unseen.classes,
+                    }
+                )
         weights_path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(weights_path, **arrays)  # type: ignore[arg-type]
         metadata = {
@@ -374,6 +501,15 @@ class PortionModel:
         modes: dict[str, ModeModel] = {}
         with np.load(weights_path, allow_pickle=False) as arrays:
             for mode in mode_names:
+                unseen: UnseenResiduals | None = None
+                if f"{mode}/unseen_values" in arrays:
+                    unseen = UnseenResiduals(
+                        np.asarray(arrays[f"{mode}/unseen_values"], dtype=float),
+                        np.asarray(arrays[f"{mode}/unseen_domains"], dtype=int),
+                        np.asarray(arrays[f"{mode}/unseen_classes"], dtype=bool),
+                    )
+                    if unseen.classes.shape != (len(labels),):
+                        raise ValueError(f"portion model unseen-class residuals for mode {mode!r} are malformed")
                 classifier = SoftmaxHead(
                     labels,
                     arrays[f"{mode}/classifier_mean"],
@@ -411,6 +547,7 @@ class PortionModel:
                             if f"{mode}/{name}_class_domains" in arrays
                             else np.zeros(len(labels), dtype=int)
                         ),
+                        unseen,
                     )
                     for name in ("residuals", "pair_residuals")
                 ]

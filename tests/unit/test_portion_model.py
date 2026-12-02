@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from food_calorie_estimation.portion_model import (
+    ClassifierRows,
     Hyperparameters,
     PortionModel,
     fit_mode,
@@ -12,6 +13,7 @@ from food_calorie_estimation.portion_model import (
     view_pairs,
 )
 from food_calorie_estimation.vision.calibration import classification_metrics, expected_calibration_error
+from food_calorie_estimation.vision.classifier import softmax
 from food_calorie_estimation.vision.geometry import (
     COIN_DIAMETER_MM,
     SCALED_FEATURES,
@@ -157,3 +159,57 @@ def test_classification_metrics_reward_calibrated_confidence() -> None:
     assert expected_calibration_error(overconfident, targets) == pytest.approx(0.5)
     with pytest.raises(ValueError, match="one probability row"):
         classification_metrics(perfect[:2], targets)
+
+
+def test_classifier_only_rows_add_a_class_weighed_from_the_image(tmp_path: Path) -> None:
+    embeddings, geometry, targets, log_mass, groups, fit = _synthetic()
+    labels = (*_LABELS, "sushi")
+    rng = np.random.default_rng(5)
+    extra = ClassifierRows(
+        rng.normal(-4.0, 1.0, size=(30, embeddings.shape[1])),
+        np.full(30, 2),
+        np.array([f"sushi{index}" for index in range(30)]),
+    )
+
+    model, diagnostics = fit_mode(
+        "box",
+        labels,
+        embeddings,
+        geometry[:, -3:],
+        targets,
+        log_mass,
+        groups,
+        groups,
+        fit,
+        _HYPER,
+        seed=0,
+        class_domains=np.array([0, 0, 0]),
+        extra=extra,
+    )
+
+    assert diagnostics.extra_oof_logits is not None and diagnostics.extra_oof_logits.shape == (30, 3)
+    assert (diagnostics.extra_oof_logits.argmax(axis=1) == 2).mean() > 0.9
+    # Weighed rows alone set the residual pools; the new class has none of its own.
+    assert len(model.residuals.values) == fit.sum()
+    assert model.residuals.class_weights[2] == 0
+    sushi = rng.normal(-4.0, 1.0, size=(5, embeddings.shape[1]))
+    probabilities, predicted = model.predict("box", sushi, np.zeros((5, 3)))
+    assert (probabilities.argmax(axis=1) == 2).all()
+    # The mass of the never-weighed class comes from the image regressor, as for any other class.
+    raw = softmax(model.classifier.logits(sushi))
+    assert predicted == pytest.approx(model.mass.heads[0].predict(mass_features("box", raw, np.zeros((5, 3)), sushi)))
+    # Its spread comes from leave-class-out residuals: the regressor's error on a class it never saw weighed.
+    assert diagnostics.leave_class_out_log_mass is not None
+    unseen = model.residuals.unseen
+    assert unseen is not None and unseen.classes.tolist() == [False, False, True]
+    expected = log_mass[fit] - diagnostics.leave_class_out_log_mass
+    assert np.allclose(np.sort(unseen.values), np.sort(expected))
+    draws = model.residuals.sample(np.random.default_rng(1), np.full(500, 2))
+    assert set(draws.tolist()) <= set(unseen.values.tolist())
+
+    artifact = tmp_path / "portion.json"
+    PortionModel(labels, {"box": model}, {}).save(artifact.with_suffix(".npz"), artifact)
+    loaded = PortionModel.load(artifact).modes["box"]
+    assert loaded.residuals.unseen is not None and loaded.pair_residuals.unseen is not None
+    assert np.array_equal(loaded.residuals.unseen.values, unseen.values)
+    assert np.allclose(loaded.predict("box", sushi, np.zeros((5, 3)))[1], predicted)

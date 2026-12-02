@@ -12,7 +12,7 @@ calorie_model:
 # Image-conditional class + portion-mass model on frozen DINOv2 crop embeddings.
 # Hyper-parameters were chosen on the train/validation splits only (see docs/MODEL_CARD.md).
 portion_model:
-  version: ecustfd-fpb-dinov2s-portion-v4
+  version: ecustfd-fpb-food101-dinov2s-portion-v5
   backbone:
     name: facebook/dinov2-small
     revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
@@ -27,6 +27,11 @@ portion_model:
   energy_density_cv: 0.05
   fit_splits: [train, validation]
   class_residual_prior_groups: 5.0
+  # Classes never weighed (Food-101, unweighed FPB items) are weighed from the photo by the FPB plate regressor.
+  unweighed_class_mass_source: fpb
+  # One mass regressor per weighed source, blended by class probability; `shared` (a single regressor) was worse
+  # on both sources, see docs/MODEL_CARD.md.
+  mass_heads: per_source
 
 # Food / coin detector: a convolutional head on patch tokens of the same frozen backbone.
 # Frames that show a test portion are never used for training; see docs/MODEL_CARD.md.

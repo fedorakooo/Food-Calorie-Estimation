@@ -2,7 +2,7 @@
 # Foundation Foods entries are preferred; SR Legacy / FNDDS entries are used where Foundation Foods has no match.
 # Entries marked `approximate: true` are proxies: the dish has no USDA entry of its own (regional dishes, unknown
 # recipes), so the nearest generic food is used and a much wider energy-density spread is simulated for it.
-version: usda-fdc-2026-11-12-v4
+version: usda-fdc-2026-11-14-v5
 source: https://fdc.nal.usda.gov/
 classes:
   apple:
@@ -570,4 +570,371 @@ classes:
   fired_dough_twist:
     kcal_per_100g: 434
     source: "USDA FDC 2708063 (FNDDS): Doughnut, cake type, plain; nutrient 1008"
+    approximate: true
+  # --- Classes without weighed portions (v5) -------------------------------------------------------
+  # FPB items that carry a box but no weight, and Food-101 dishes. No USDA entry was looked up for these:
+  # the values are estimates of typical USDA FNDDS values for the described food, so all are approximate.
+  lime:
+    kcal_per_100g: 30
+    source: "Estimate, typical USDA FNDDS value for lime wedges, raw; FDC id not verified"
+    approximate: true
+  onion:
+    kcal_per_100g: 40
+    source: "Estimate, typical USDA FNDDS value for onion, raw or lightly cooked; FDC id not verified"
+    approximate: true
+  potato:
+    kcal_per_100g: 130
+    source: "Estimate, typical USDA FNDDS value for roasted or fried potatoes; FDC id not verified"
+    approximate: true
+  spinach:
+    kcal_per_100g: 40
+    source: "Estimate, typical USDA FNDDS value for spinach, sauteed; FDC id not verified"
+    approximate: true
+  apple_pie:
+    kcal_per_100g: 265
+    source: "Estimate, typical USDA FNDDS value for apple pie, double crust, one slice; FDC id not verified"
+    approximate: true
+  baby_back_ribs:
+    kcal_per_100g: 290
+    source: "Estimate, typical USDA FNDDS value for pork back ribs, barbecued with sauce; FDC id not verified"
+    approximate: true
+  beef_carpaccio:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for raw beef slices with olive oil and parmesan; FDC id not verified"
+    approximate: true
+  beef_tartare:
+    kcal_per_100g: 200
+    source: "Estimate, typical USDA FNDDS value for raw minced beef with egg yolk and seasoning; FDC id not verified"
+    approximate: true
+  beignets:
+    kcal_per_100g: 390
+    source: "Estimate, typical USDA FNDDS value for fried yeast dough with powdered sugar; FDC id not verified"
+    approximate: true
+  bibimbap:
+    kcal_per_100g: 140
+    source: "Estimate, typical USDA FNDDS value for rice bowl with vegetables, beef and egg; FDC id not verified"
+    approximate: true
+  bread_pudding:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for bread pudding with custard; FDC id not verified"
+    approximate: true
+  breakfast_burrito:
+    kcal_per_100g: 210
+    source: "Estimate, typical USDA FNDDS value for flour tortilla with egg, potato, cheese and meat; FDC id not verified"
+    approximate: true
+  bruschetta:
+    kcal_per_100g: 200
+    source: "Estimate, typical USDA FNDDS value for toasted bread with tomato and olive oil; FDC id not verified"
+    approximate: true
+  cannoli:
+    kcal_per_100g: 370
+    source: "Estimate, typical USDA FNDDS value for fried pastry shell with sweet ricotta filling; FDC id not verified"
+    approximate: true
+  caprese_salad:
+    kcal_per_100g: 170
+    source: "Estimate, typical USDA FNDDS value for tomato, mozzarella, basil and olive oil; FDC id not verified"
+    approximate: true
+  carrot_cake:
+    kcal_per_100g: 410
+    source: "Estimate, typical USDA FNDDS value for carrot cake with cream cheese frosting; FDC id not verified"
+    approximate: true
+  ceviche:
+    kcal_per_100g: 90
+    source: "Estimate, typical USDA FNDDS value for raw fish cured in citrus with onion; FDC id not verified"
+    approximate: true
+  cheese_plate:
+    kcal_per_100g: 380
+    source: "Estimate, typical USDA FNDDS value for assorted cheeses with crackers and fruit; FDC id not verified"
+    approximate: true
+  chicken_curry:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for chicken curry with sauce, no rice; FDC id not verified"
+    approximate: true
+  chicken_wings:
+    kcal_per_100g: 270
+    source: "Estimate, typical USDA FNDDS value for fried or baked chicken wings with sauce; FDC id not verified"
+    approximate: true
+  chocolate_cake:
+    kcal_per_100g: 380
+    source: "Estimate, typical USDA FNDDS value for chocolate layer cake with frosting; FDC id not verified"
+    approximate: true
+  chocolate_mousse:
+    kcal_per_100g: 280
+    source: "Estimate, typical USDA FNDDS value for chocolate mousse; FDC id not verified"
+    approximate: true
+  churros:
+    kcal_per_100g: 450
+    source: "Estimate, typical USDA FNDDS value for fried dough sticks with sugar; FDC id not verified"
+    approximate: true
+  clam_chowder:
+    kcal_per_100g: 90
+    source: "Estimate, typical USDA FNDDS value for New England clam chowder; FDC id not verified"
+    approximate: true
+  club_sandwich:
+    kcal_per_100g: 240
+    source: "Estimate, typical USDA FNDDS value for club sandwich with turkey, bacon, lettuce and tomato; FDC id not verified"
+    approximate: true
+  crab_cakes:
+    kcal_per_100g: 210
+    source: "Estimate, typical USDA FNDDS value for fried crab cakes; FDC id not verified"
+    approximate: true
+  creme_brulee:
+    kcal_per_100g: 300
+    source: "Estimate, typical USDA FNDDS value for custard with caramelized sugar; FDC id not verified"
+    approximate: true
+  croque_madame:
+    kcal_per_100g: 260
+    source: "Estimate, typical USDA FNDDS value for ham and cheese sandwich with bechamel and fried egg; FDC id not verified"
+    approximate: true
+  deviled_eggs:
+    kcal_per_100g: 200
+    source: "Estimate, typical USDA FNDDS value for stuffed eggs with mayonnaise filling; FDC id not verified"
+    approximate: true
+  dumplings:
+    kcal_per_100g: 210
+    source: "Estimate, typical USDA FNDDS value for steamed or boiled Chinese dumplings with meat filling; FDC id not verified"
+    approximate: true
+  edamame:
+    kcal_per_100g: 120
+    source: "Estimate, typical USDA FNDDS value for steamed green soybeans in the pod, salted; FDC id not verified"
+    approximate: true
+  eggs_benedict:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for poached eggs, ham and hollandaise on an English muffin; FDC id not verified"
+    approximate: true
+  escargots:
+    kcal_per_100g: 250
+    source: "Estimate, typical USDA FNDDS value for snails baked in garlic butter; FDC id not verified"
+    approximate: true
+  falafel:
+    kcal_per_100g: 330
+    source: "Estimate, typical USDA FNDDS value for fried chickpea fritters; FDC id not verified"
+    approximate: true
+  filet_mignon:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for beef tenderloin steak, grilled; FDC id not verified"
+    approximate: true
+  fish_and_chips:
+    kcal_per_100g: 220
+    source: "Estimate, typical USDA FNDDS value for battered fried fish with French fries; FDC id not verified"
+    approximate: true
+  foie_gras:
+    kcal_per_100g: 460
+    source: "Estimate, typical USDA FNDDS value for duck or goose liver pate; FDC id not verified"
+    approximate: true
+  french_onion_soup:
+    kcal_per_100g: 95
+    source: "Estimate, typical USDA FNDDS value for onion soup with bread and melted cheese; FDC id not verified"
+    approximate: true
+  french_toast:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for bread fried in egg and milk; FDC id not verified"
+    approximate: true
+  fried_calamari:
+    kcal_per_100g: 260
+    source: "Estimate, typical USDA FNDDS value for battered fried squid rings; FDC id not verified"
+    approximate: true
+  fried_rice:
+    kcal_per_100g: 165
+    source: "Estimate, typical USDA FNDDS value for fried rice with egg and vegetables; FDC id not verified"
+    approximate: true
+  frozen_yogurt:
+    kcal_per_100g: 160
+    source: "Estimate, typical USDA FNDDS value for soft frozen yogurt; FDC id not verified"
+    approximate: true
+  garlic_bread:
+    kcal_per_100g: 350
+    source: "Estimate, typical USDA FNDDS value for bread with garlic butter, toasted; FDC id not verified"
+    approximate: true
+  gnocchi:
+    kcal_per_100g: 180
+    source: "Estimate, typical USDA FNDDS value for potato gnocchi with sauce; FDC id not verified"
+    approximate: true
+  grilled_cheese_sandwich:
+    kcal_per_100g: 330
+    source: "Estimate, typical USDA FNDDS value for grilled cheese sandwich on white bread; FDC id not verified"
+    approximate: true
+  guacamole:
+    kcal_per_100g: 155
+    source: "Estimate, typical USDA FNDDS value for avocado dip; FDC id not verified"
+    approximate: true
+  gyoza:
+    kcal_per_100g: 210
+    source: "Estimate, typical USDA FNDDS value for pan-fried Japanese dumplings; FDC id not verified"
+    approximate: true
+  hot_and_sour_soup:
+    kcal_per_100g: 40
+    source: "Estimate, typical USDA FNDDS value for Chinese hot and sour soup; FDC id not verified"
+    approximate: true
+  hot_dog:
+    kcal_per_100g: 260
+    source: "Estimate, typical USDA FNDDS value for frankfurter in a bun; FDC id not verified"
+    approximate: true
+  huevos_rancheros:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for fried eggs on tortillas with salsa and beans; FDC id not verified"
+    approximate: true
+  hummus:
+    kcal_per_100g: 170
+    source: "Estimate, typical USDA FNDDS value for chickpea and tahini dip; FDC id not verified"
+    approximate: true
+  lasagna:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for meat lasagna; FDC id not verified"
+    approximate: true
+  lobster_bisque:
+    kcal_per_100g: 110
+    source: "Estimate, typical USDA FNDDS value for creamy lobster soup; FDC id not verified"
+    approximate: true
+  lobster_roll_sandwich:
+    kcal_per_100g: 220
+    source: "Estimate, typical USDA FNDDS value for lobster salad in a bun; FDC id not verified"
+    approximate: true
+  macaroni_and_cheese:
+    kcal_per_100g: 190
+    source: "Estimate, typical USDA FNDDS value for macaroni with cheese sauce; FDC id not verified"
+    approximate: true
+  macarons:
+    kcal_per_100g: 400
+    source: "Estimate, typical USDA FNDDS value for almond meringue cookies with filling; FDC id not verified"
+    approximate: true
+  miso_soup:
+    kcal_per_100g: 25
+    source: "Estimate, typical USDA FNDDS value for miso soup with tofu and seaweed; FDC id not verified"
+    approximate: true
+  mussels:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for steamed mussels in their shells with broth; FDC id not verified"
+    approximate: true
+  nachos:
+    kcal_per_100g: 300
+    source: "Estimate, typical USDA FNDDS value for tortilla chips with cheese and toppings; FDC id not verified"
+    approximate: true
+  omelette:
+    kcal_per_100g: 155
+    source: "Estimate, typical USDA FNDDS value for plain egg omelette; FDC id not verified"
+    approximate: true
+  onion_rings:
+    kcal_per_100g: 330
+    source: "Estimate, typical USDA FNDDS value for battered fried onion rings; FDC id not verified"
+    approximate: true
+  oysters:
+    kcal_per_100g: 70
+    source: "Estimate, typical USDA FNDDS value for raw oysters, edible part; FDC id not verified"
+    approximate: true
+  pad_thai:
+    kcal_per_100g: 170
+    source: "Estimate, typical USDA FNDDS value for pad thai noodles with shrimp or chicken; FDC id not verified"
+    approximate: true
+  paella:
+    kcal_per_100g: 160
+    source: "Estimate, typical USDA FNDDS value for Spanish rice with seafood and chicken; FDC id not verified"
+    approximate: true
+  pancakes:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for thick pancakes with syrup; FDC id not verified"
+    approximate: true
+  panna_cotta:
+    kcal_per_100g: 240
+    source: "Estimate, typical USDA FNDDS value for sweet cream gelatin dessert; FDC id not verified"
+    approximate: true
+  peking_duck:
+    kcal_per_100g: 280
+    source: "Estimate, typical USDA FNDDS value for roast duck with skin, pancakes and sauce; FDC id not verified"
+    approximate: true
+  pho:
+    kcal_per_100g: 60
+    source: "Estimate, typical USDA FNDDS value for Vietnamese beef noodle soup with broth; FDC id not verified"
+    approximate: true
+  pork_chop:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for grilled or pan-fried pork chop; FDC id not verified"
+    approximate: true
+  poutine:
+    kcal_per_100g: 230
+    source: "Estimate, typical USDA FNDDS value for French fries with cheese curds and gravy; FDC id not verified"
+    approximate: true
+  prime_rib:
+    kcal_per_100g: 300
+    source: "Estimate, typical USDA FNDDS value for roast beef rib; FDC id not verified"
+    approximate: true
+  pulled_pork_sandwich:
+    kcal_per_100g: 240
+    source: "Estimate, typical USDA FNDDS value for barbecue pulled pork in a bun; FDC id not verified"
+    approximate: true
+  ravioli:
+    kcal_per_100g: 180
+    source: "Estimate, typical USDA FNDDS value for filled pasta with sauce; FDC id not verified"
+    approximate: true
+  red_velvet_cake:
+    kcal_per_100g: 370
+    source: "Estimate, typical USDA FNDDS value for red velvet cake with cream cheese frosting; FDC id not verified"
+    approximate: true
+  risotto:
+    kcal_per_100g: 160
+    source: "Estimate, typical USDA FNDDS value for creamy rice with parmesan; FDC id not verified"
+    approximate: true
+  roasted_beet_salad:
+    kcal_per_100g: 110
+    source: "Estimate, typical USDA FNDDS value for roasted beets with goat cheese, nuts and dressing; FDC id not verified"
+    approximate: true
+  samosa:
+    kcal_per_100g: 260
+    source: "Estimate, typical USDA FNDDS value for fried Indian pastry with potato filling; FDC id not verified"
+    approximate: true
+  sashimi:
+    kcal_per_100g: 140
+    source: "Estimate, typical USDA FNDDS value for sliced raw fish; FDC id not verified"
+    approximate: true
+  scallops:
+    kcal_per_100g: 140
+    source: "Estimate, typical USDA FNDDS value for seared scallops; FDC id not verified"
+    approximate: true
+  seaweed_salad:
+    kcal_per_100g: 70
+    source: "Estimate, typical USDA FNDDS value for dressed wakame salad; FDC id not verified"
+    approximate: true
+  shrimp_and_grits:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for shrimp on cheese grits; FDC id not verified"
+    approximate: true
+  spaghetti_bolognese:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for spaghetti with meat sauce; FDC id not verified"
+    approximate: true
+  spaghetti_carbonara:
+    kcal_per_100g: 210
+    source: "Estimate, typical USDA FNDDS value for spaghetti with egg, cheese and bacon; FDC id not verified"
+    approximate: true
+  spring_rolls:
+    kcal_per_100g: 220
+    source: "Estimate, typical USDA FNDDS value for fried spring rolls; FDC id not verified"
+    approximate: true
+  steak:
+    kcal_per_100g: 250
+    source: "Estimate, typical USDA FNDDS value for grilled beef steak; FDC id not verified"
+    approximate: true
+  strawberry_shortcake:
+    kcal_per_100g: 260
+    source: "Estimate, typical USDA FNDDS value for sponge cake with strawberries and cream; FDC id not verified"
+    approximate: true
+  sushi:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for assorted sushi rolls and nigiri; FDC id not verified"
+    approximate: true
+  tacos:
+    kcal_per_100g: 220
+    source: "Estimate, typical USDA FNDDS value for tacos with meat, cheese and vegetables; FDC id not verified"
+    approximate: true
+  takoyaki:
+    kcal_per_100g: 180
+    source: "Estimate, typical USDA FNDDS value for fried batter balls with octopus and sauce; FDC id not verified"
+    approximate: true
+  tuna_tartare:
+    kcal_per_100g: 150
+    source: "Estimate, typical USDA FNDDS value for raw tuna tartare; FDC id not verified"
+    approximate: true
+  waffles:
+    kcal_per_100g: 290
+    source: "Estimate, typical USDA FNDDS value for waffles with toppings; FDC id not verified"
     approximate: true

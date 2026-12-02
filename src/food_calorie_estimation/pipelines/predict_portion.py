@@ -158,6 +158,7 @@ def predict_portion(
     model = PortionModel.load(artifact_path)
     energy_density, density_cv = _energy_density(model.metadata)
     approximate = set(model.metadata.get("approximate_energy_density_classes", []))
+    never_weighed = set(model.metadata.get("unweighed_mass_classes", []))
     extractor = backbone or FrozenBackbone(_backbone_spec(model.metadata))
     if detector is None and detector_path is not None and not annotations and not food_boxes:
         detector = FoodDetector.load(detector_path, extractor)
@@ -211,6 +212,9 @@ def predict_portion(
         warnings = list(common_warnings)
         if float(row.max()) < _LOW_CONFIDENCE:
             warnings.append("low_classifier_confidence")
+        if top_class in never_weighed:
+            # The mass still comes from this photo, but no weighed portion of this food was ever seen.
+            warnings.append("class_never_weighed")
         box = view_boxes[0][index]
         item: dict[str, object] = {
             "food_class": top_class,

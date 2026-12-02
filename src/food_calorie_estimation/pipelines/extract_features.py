@@ -87,6 +87,52 @@ def load_labelled_observations(data_config: DataConfig) -> pd.DataFrame:
     return observations
 
 
+RECOGNITION_COLUMNS = [
+    "sample_id",
+    "image_path",
+    "source_dataset",
+    "food_class",
+    "recognition_split",
+    "group_id",
+    "image_width",
+    "image_height",
+    "n_food_objects",
+    *BOX_COLUMNS,
+]
+
+
+def load_recognition_observations(data_config: DataConfig) -> pd.DataFrame:
+    """Return food items with a class and a box but no measured mass (classifier-only rows).
+
+    Only rows that `prepare-data` gave a `recognition_split` are returned; items from frames
+    whose weighed portions sit in different splits have none and stay out.
+    """
+
+    paths = [data_config.processed_path]
+    if data_config.fpb is not None:
+        paths.append(data_config.fpb.processed_path)
+    if data_config.food101 is not None:
+        if not data_config.food101.processed_path.is_file():
+            raise ValueError(f"{data_config.food101.processed_path} does not exist; run prepare-data first")
+        paths.append(data_config.food101.processed_path)
+    frames: list[pd.DataFrame] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if "recognition_split" not in frame.columns:
+            continue
+        chosen = frame.recognition_split.notna() & ~frame.has_portion_label.astype(bool)
+        chosen &= frame[BOX_COLUMNS].notna().all(axis=1)
+        frames.append(frame.loc[chosen, RECOGNITION_COLUMNS])
+    if not frames:
+        return pd.DataFrame(columns=RECOGNITION_COLUMNS)
+    observations = pd.concat(frames, ignore_index=True)
+    if observations.sample_id.duplicated().any():
+        raise ValueError("sample ids must be unique across data sources")
+    return observations
+
+
 def _spec_key(spec: BackboneSpec) -> str:
     return f"{spec.name}@{spec.revision}:{spec.input_size}:{spec.crop_margin}"
 
@@ -124,7 +170,7 @@ def _chunks(items: Sequence[Any], size: int) -> list[Sequence[Any]]:
 def extract_features(
     data_config: DataConfig, model_config: ModelConfig, batch_size: int = 32, checkpoint_rows: int = 2_000
 ) -> Path:
-    """Embed every labelled food crop, and every single-item frame, once with the frozen backbone.
+    """Embed every labelled or classifier-only food crop, and every single-item frame, once with the backbone.
 
     Embeddings already in the feature store are kept, and the store is rewritten after
     every `checkpoint_rows` new embeddings, so an interrupted run resumes where it stopped.
@@ -132,7 +178,11 @@ def extract_features(
 
     settings = portion_settings(model_config)
     spec = backbone_spec(settings.backbone)
-    labelled = load_labelled_observations(data_config)
+    columns = ["sample_id", "image_path", "n_food_objects", *BOX_COLUMNS]
+    labelled = pd.concat(
+        [load_labelled_observations(data_config)[columns], load_recognition_observations(data_config)[columns]],
+        ignore_index=True,
+    )
     path = settings.features_path
     store = FeatureStore(np.zeros(0, dtype=str), np.zeros((0, 0), np.float32), np.zeros(0, dtype=str), np.zeros((0, 0)))
     if path.is_file():

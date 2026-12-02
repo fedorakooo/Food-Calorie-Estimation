@@ -6,13 +6,20 @@ import pandas as pd
 import pytest
 from PIL import Image
 
-from food_calorie_estimation.config import DataConfig, ExperimentConfig, FpbSourceConfig, ModelConfig
+from food_calorie_estimation.config import (
+    DataConfig,
+    ExperimentConfig,
+    Food101SourceConfig,
+    FpbSourceConfig,
+    ModelConfig,
+)
 from food_calorie_estimation.data.ingest import read_annotation_objects
 from food_calorie_estimation.pipelines import extract_features as extract_features_module
 from food_calorie_estimation.pipelines.evaluate_portion import evaluate_portion
 from food_calorie_estimation.pipelines.extract_features import backbone_spec, load_feature_store
 from food_calorie_estimation.pipelines.predict_portion import predict_portion
 from food_calorie_estimation.pipelines.train_portion import train_portion
+from food_calorie_estimation.portion_model import PortionModel
 from food_calorie_estimation.vision.embeddings import BackboneSpec, square_crop
 
 _REVISION = "0" * 40
@@ -336,6 +343,25 @@ def test_portion_pipeline_reports_every_data_source(tmp_path: Path) -> None:
     assert "portion_scaled_pair" in metrics["grouped_cross_validation"]["calories_kcal"]
 
 
+def test_shared_mass_head_fits_one_regressor_for_every_source(tmp_path: Path) -> None:
+    data, model, experiment = _configs(tmp_path)
+    _write_dataset(tmp_path, data, model)
+    data = _add_coinless_source(tmp_path, data, model)
+    assert model.portion_model is not None
+    model = model.model_copy(update={"portion_model": model.portion_model.model_copy(update={"mass_heads": "shared"})})
+    artifact = tmp_path / "portion.json"
+
+    train_portion(data, model, experiment, artifact, tmp_path / "probabilities.parquet", tmp_path / "validation.json")
+    evaluate_portion(data, model, experiment, artifact, tmp_path / "predictions.parquet", tmp_path / "metrics.json")
+
+    loaded = PortionModel.load(artifact)
+    assert loaded.metadata["mass_heads"] == "shared"
+    for mode in loaded.modes.values():
+        assert list(mode.mass.heads) == [0] and not mode.mass.class_domains.any()
+    metrics = json.loads((tmp_path / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["test_other_sources"]["fpb"]["mass_g"]["box_all_frames"]["rows"] == 6
+
+
 def test_extract_features_resumes_and_skips_whole_frames_of_multi_item_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -394,3 +420,104 @@ def test_extract_features_resumes_and_skips_whole_frames_of_multi_item_images(
     assert sorted(Path(p).stem for p in store.image_paths.tolist()) == ["one", "three"]
     # Embeddings from the first run are kept, not recomputed.
     assert store.crops_for(observations.sample_id.iloc[:1])[0, 0] == 1.0
+
+
+class _SushiBackbone(_FakeBackbone):
+    """Embeds every crop where the synthetic classifier-only class lives."""
+
+    def embed(self, images: list[Image.Image]) -> np.ndarray:
+        return np.full((len(images), _EMBEDDING_SIZE), -8.0, dtype=np.float32)
+
+
+def _add_classifier_only_source(tmp_path: Path, data: DataConfig, model: ModelConfig) -> tuple[DataConfig, ModelConfig]:
+    """Append Food-101-like rows: a class label and a whole-frame box, no mass."""
+
+    rng = np.random.default_rng(2)
+    splits = ["train"] * 20 + ["validation"] * 5 + ["test"] * 10
+    rows = [
+        {
+            "sample_id": f"food101:{food_class}-{index}:food-0",
+            "image_path": f"{food_class}-{index}.jpg",
+            "source_dataset": "food101",
+            "food_class": food_class,
+            "recognition_split": split,
+            "group_id": f"food101:{food_class}-{index}",
+            "has_portion_label": False,
+            "image_width": 512,
+            "image_height": 384,
+            "n_food_objects": 1,
+            "bbox_xmin": 0.0,
+            "bbox_ymin": 0.0,
+            "bbox_xmax": 512.0,
+            "bbox_ymax": 384.0,
+        }
+        for food_class in ("sushi", "apple")
+        for index, split in enumerate(splits)
+    ]
+    extra = pd.DataFrame(rows)
+    food101 = Food101SourceConfig(
+        raw_root=tmp_path,
+        revision=_REVISION,
+        processed_path=tmp_path / "food101.parquet",
+        images_dir=tmp_path / "food101",
+        train_shards=("unused.parquet",),
+        test_shards=("unused.parquet",),
+        max_train_images_per_class=10,
+        max_test_images_per_class=5,
+    )
+    extra.to_parquet(food101.processed_path, index=False)
+    centres = extra.food_class.map({"sushi": -8.0, "apple": 0.0}).to_numpy()
+    new = (centres[:, None] + rng.normal(0, 1.0, size=(len(extra), _EMBEDDING_SIZE))).astype(np.float32)
+    assert model.portion_model is not None
+    with np.load(model.portion_model.features_path) as stored:
+        arrays = {name: stored[name] for name in stored.files}
+    arrays["sample_ids"] = np.concatenate([arrays["sample_ids"], extra.sample_id.to_numpy().astype(str)])
+    arrays["crop_embeddings"] = np.concatenate([arrays["crop_embeddings"], new])
+    arrays["image_paths"] = np.concatenate([arrays["image_paths"], extra.image_path.to_numpy().astype(str)])
+    arrays["image_embeddings"] = np.concatenate([arrays["image_embeddings"], new + 0.1])
+    np.savez_compressed(model.portion_model.features_path, **arrays)
+    with data.energy_density_path.open("a", encoding="utf-8") as stream:
+        stream.write("  sushi:\n    kcal_per_100g: 150\n    source: test\n    approximate: true\n")
+    portion = model.portion_model.model_copy(update={"unweighed_class_mass_source": data.dataset_name})
+    return data.model_copy(update={"food101": food101}), model.model_copy(update={"portion_model": portion})
+
+
+def test_classifier_only_rows_widen_the_vocabulary_and_are_weighed_from_the_photo(tmp_path: Path) -> None:
+    data, model, experiment = _configs(tmp_path)
+    _write_dataset(tmp_path, data, model)
+    data, model = _add_classifier_only_source(tmp_path, data, model)
+    artifact = tmp_path / "portion.json"
+    metrics_path = tmp_path / "metrics.json"
+
+    train_portion(data, model, experiment, artifact, tmp_path / "probabilities.parquet", tmp_path / "validation.json")
+    evaluate_portion(data, model, experiment, artifact, tmp_path / "predictions.parquet", metrics_path)
+
+    metadata = json.loads(artifact.read_text(encoding="utf-8"))
+    assert metadata["labels"] == ["apple", "bread", "sushi"]
+    assert metadata["unweighed_mass_classes"] == ["sushi"]
+    assert metadata["unweighed_mass_source"] == "test"
+    assert metadata["classifier_only_source_datasets"] == ["food101"]
+    validation = json.loads((tmp_path / "validation.json").read_text(encoding="utf-8"))
+    assert validation["modes"]["box"]["classifier_only_rows"] == 50
+    assert "classifier_only_rows" not in validation["modes"]["scaled"]
+    assert validation["modes"]["box"]["out_of_fold_classifier_only_by_source"]["food101"]["accuracy"] > 0.9
+    unseen = validation["modes"]["box"]["leave_class_out_by_source"]["test"]
+    assert unseen["classes"] == 2 and unseen["mass_mae_g"] > 0
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    recognition = metrics["test_classifier_only"]["food101"]
+    assert recognition["box"]["rows"] == 20 and recognition["box"]["classes"] == 2
+    assert recognition["box"]["accuracy"] > 0.9 and recognition["box"]["top5_accuracy"] == 1.0
+    assert metrics["test"]["classification"]["scaled"]["accuracy"] > 0.9
+
+    assert model.portion_model is not None
+    backbone = _SushiBackbone(backbone_spec(model.portion_model.backbone))
+    image_path = tmp_path / "plate.png"
+    Image.new("RGB", (800, 600), color=(20, 20, 200)).save(image_path)
+    result = predict_portion(image_path, artifact, 2000, 0.9, 7, [(100.0, 100.0, 400.0, 300.0)], backbone=backbone)  # type: ignore[arg-type]
+    item = result["items"][0]  # type: ignore[index]
+    assert item["food_class"] == "sushi"
+    assert "class_never_weighed" in item["warnings"] and "approximate_energy_density" in item["warnings"]
+    mass = item["mass_g"]["estimate"]
+    assert np.isfinite(mass) and mass > 0
+    low, high = item["calories_kcal"]["interval"]
+    assert low < item["calories_kcal"]["median"] < high
