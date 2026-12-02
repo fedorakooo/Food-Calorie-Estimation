@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,54 @@ def portion_group(food_class: str, grams: float | None, fallback: str) -> str:
     if grams is None:
         return f"{SOURCE_NAME}:unweighed:{fallback}"
     return f"{SOURCE_NAME}:{food_class}:{grams:g}"
+
+
+def recognition_splits(observations: pd.DataFrame) -> pd.Series:
+    """Split for items with a box but no measured weight, which train the classifier only.
+
+    Such an item has no portion id, but it sits in a frame next to weighed portions whose
+    split is locked. It inherits that split when the frame's weighed items agree; frames
+    that mix splits are dropped, so a test frame never trains the classifier. A frame
+    without any weighed item may still show a weighed dish photographed without its label,
+    so it inherits the split of weighed portions of the same class in the same scene
+    (file-name prefix up to the portion size), is dropped if they disagree, and goes to
+    train only when the scene has no weighed portion of that class.
+    """
+
+    required = {"image_path", "split", "has_portion_label", "bbox_xmin", "food_class"}
+    missing = required.difference(observations.columns)
+    if missing:
+        raise ValueError(f"observations missing columns: {sorted(missing)}")
+    weighed = observations.loc[observations.has_portion_label.astype(bool) & observations.split.notna()]
+    frame_splits = weighed.groupby("image_path").split.agg(lambda values: sorted(set(values)))
+    scenes = observations.image_path.map(scene_key)
+    scene_splits = (
+        weighed.assign(scene=scenes.loc[weighed.index])
+        .dropna(subset=["scene"])
+        .groupby(["scene", "food_class"])
+        .split.agg(lambda values: sorted(set(values)))
+    )
+    candidates = ~observations.has_portion_label.astype(bool) & observations.bbox_xmin.notna()
+    result = pd.Series([None] * len(observations), index=observations.index, dtype=object, name="recognition_split")
+    for index in observations.index[candidates]:
+        splits = frame_splits.get(observations.at[index, "image_path"], [])
+        if not splits and scenes.at[index] is not None:
+            splits = scene_splits.get((scenes.at[index], observations.at[index, "food_class"]), [])
+        if len(splits) == 1:
+            result.at[index] = splits[0]
+        elif not splits:
+            result.at[index] = "train"
+    return result
+
+
+_SCENE = re.compile(r"^(.+?_(?:small|average|big))(?:_|$)")
+
+
+def scene_key(image_path: str) -> str | None:
+    """FPB scene name: the file name up to the portion size, e.g. `toast_big`; None for camera-numbered files."""
+
+    match = _SCENE.match(Path(str(image_path).replace("\\", "/")).name)
+    return match.group(1).lower() if match else None
 
 
 def _class_names(root: Path) -> list[str]:

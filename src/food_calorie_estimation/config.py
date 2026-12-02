@@ -33,6 +33,24 @@ class FpbSourceConfig(StrictConfig):
     class_aliases: dict[str, str] = Field(default_factory=dict)
 
 
+class Food101SourceConfig(StrictConfig):
+    """Food-101 (ETH Zurich, Hugging Face parquet shards): one dish per photo, a class label, no box or mass.
+
+    It widens the classifier's vocabulary only; the image regressor weighs its dishes like any plate.
+    """
+
+    raw_root: Path
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    processed_path: Path
+    images_dir: Path
+    # Shard paths relative to `raw_root`: Food-101 train shards feed train/validation, its test shards our test.
+    train_shards: tuple[str, ...] = Field(min_length=1)
+    test_shards: tuple[str, ...] = Field(min_length=1)
+    max_train_images_per_class: int = Field(ge=2)
+    max_test_images_per_class: int = Field(ge=1)
+    class_aliases: dict[str, str] = Field(default_factory=dict)
+
+
 class DataConfig(StrictConfig):
     dataset_name: str = Field(min_length=1)
     raw_root: Path
@@ -43,6 +61,7 @@ class DataConfig(StrictConfig):
     seed: int = Field(ge=0)
     minimum_class_size: int = Field(ge=2)
     fpb: FpbSourceConfig | None = None
+    food101: Food101SourceConfig | None = None
 
 
 class ExperimentConfig(StrictConfig):
@@ -97,6 +116,11 @@ class PortionModelSettings(StrictConfig):
     fit_splits: tuple[Literal["train", "validation"], ...] = Field(min_length=1)
     # Shrinkage of class-specific mass residuals towards the pooled ones, in source groups.
     class_residual_prior_groups: float = Field(ge=0)
+    # Weighed source whose image mass regressor weighs classes that were never weighed (recognition-only).
+    unweighed_class_mass_source: str | None = None
+    # `per_source`: one image mass regressor per weighed source, blended by class probability.
+    # `shared`: a single regressor fitted on every weighed row; the source is a training detail only.
+    mass_heads: Literal["per_source", "shared"] = "per_source"
 
 
 class DetectorSettings(StrictConfig):

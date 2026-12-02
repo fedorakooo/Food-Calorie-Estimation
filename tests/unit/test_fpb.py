@@ -1,12 +1,19 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from PIL import Image
 
 from food_calorie_estimation.config import FpbSourceConfig
-from food_calorie_estimation.data.fpb import build_fpb_observations, portion_group, read_yolo_labels
-from food_calorie_estimation.portion_model import ResidualPool
+from food_calorie_estimation.data.fpb import (
+    build_fpb_observations,
+    portion_group,
+    read_yolo_labels,
+    recognition_splits,
+    scene_key,
+)
+from food_calorie_estimation.portion_model import ResidualPool, UnseenResiduals
 
 _REVISION = "0" * 40
 
@@ -107,3 +114,55 @@ def test_residual_pool_falls_back_to_the_domain_of_the_class() -> None:
     assert set(draws[200:]) == {5.0}
     single = ResidualPool.build(values, classes, groups, 3, prior_groups=np.inf)
     assert set(single.sample(np.random.default_rng(0), np.array([2] * 200))) == {-1.0, 5.0}
+
+
+def test_unweighed_items_inherit_the_split_of_their_frame_or_are_dropped() -> None:
+    observations = pd.DataFrame(
+        {
+            "image_path": [
+                "a.jpg",
+                "a.jpg",
+                "b.jpg",
+                "b.jpg",
+                "b.jpg",
+                "IMG_1.jpg",
+                "d.jpg",
+                "toast_big_RGB_IMG_1.jpg",
+                "x/toast_big_depth_no_ref_Color.jpg",
+                "toast_big_RGB_IMG_2.jpg",
+            ],
+            "food_class": ["plov", "tea", "plov", "rice", "tea", "tea", "plov", "toast", "toast", "tea"],
+            "split": ["test", None, "train", "validation", None, None, "train", "test", None, None],
+            "has_portion_label": [True, False, True, True, False, False, True, True, False, False],
+            "bbox_xmin": [0.0, 1.0, 0.0, 0.0, 1.0, 1.0, None, 0.0, 1.0, 1.0],
+        }
+    )
+
+    splits = recognition_splits(observations)
+
+    # Frame a holds a test portion; frame b mixes splits; IMG_1 has no scene and nothing weighed.
+    # The unweighed toast frame belongs to the scene of a weighed test toast; the tea there has no weighed twin.
+    assert splits.tolist() == [None, "test", None, None, None, "train", None, None, "test", "train"]
+    assert scene_key("data/raw/toast_big_RGB_IMG_1.jpg") == scene_key(r"C:\raw\toast_big_RGB_IMG_1.jpg") == "toast_big"
+    assert scene_key("IMG_20240513_145232_jpg.rf.c55f.jpg") is None
+
+
+def test_never_weighed_classes_draw_leave_class_out_residuals_of_their_domain() -> None:
+    unseen = UnseenResiduals(np.array([7.0, 7.0, -9.0]), np.array([1, 1, 0]), np.array([False, False, True]))
+    pool = ResidualPool.build(
+        np.zeros(10),
+        np.zeros(10, dtype=int),
+        np.array([f"g{index}" for index in range(10)]),
+        3,
+        prior_groups=5.0,
+        class_domains=np.array([0, 1, 1]),
+        unseen=unseen,
+    )
+
+    draws = pool.sample(np.random.default_rng(0), np.array([0] * 50 + [2] * 50))
+
+    # A weighed class keeps its own residuals; the never-weighed class 2 (domain 1) takes domain 1's unseen ones.
+    assert set(draws[:50]) == {0.0}
+    assert set(draws[50:]) == {7.0}
+    with pytest.raises(ValueError, match="one entry per class"):
+        ResidualPool.build(np.zeros(2), np.zeros(2, dtype=int), np.array(["a", "b"]), 2, 5.0, unseen=unseen)
