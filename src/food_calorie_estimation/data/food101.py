@@ -58,7 +58,7 @@ def materialize_images(config: Food101SourceConfig, seed: int) -> list[tuple[Pat
     Files already on disk are kept, so a repeated run only re-reads the label columns.
     """
 
-    import pyarrow.parquet as pq  # type: ignore[import-untyped]
+    import pyarrow.parquet as pq
 
     written: list[tuple[Path, str, int]] = []
     plans = [("train", shard, config.max_train_images_per_class) for shard in config.train_shards]

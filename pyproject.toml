@@ -35,13 +35,14 @@ types-pyyaml = ">=6.0,<7"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = ["-ra"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-src = ["src", "tests"]
-fix = true
+src = ["src", "tests", "scripts"]
+fix = false
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
@@ -71,3 +72,11 @@ torch = [
     { source = "pytorch-cpu", version = "2.15.0+cpu", markers = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
     { version = ">=2.4,<3", markers = "sys_platform != 'linux' or platform_machine != 'x86_64'" },
 ]
+
+[tool.mypy]
+mypy_path = "src"
+python_version = "3.12"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+show_error_codes = true
