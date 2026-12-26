@@ -54,3 +54,20 @@ target-version = ["py312"]
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.group.demo]
+optional = true
+
+[tool.poetry.group.demo.dependencies]
+gradio = ">=6.33,<7"
+
+[[tool.poetry.source]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+priority = "explicit"
+
+[tool.poetry.dependencies]
+torch = [
+    { source = "pytorch-cpu", version = "2.15.0+cpu", markers = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+    { version = ">=2.4,<3", markers = "sys_platform != 'linux' or platform_machine != 'x86_64'" },
+]
