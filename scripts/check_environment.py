@@ -6,7 +6,7 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 
 def check_port(port: int) -> None:
@@ -44,6 +44,25 @@ def metadata(path: Path) -> dict[str, Any]:
         raise SystemExit(f"ENV008 Invalid metadata in {path}: {error}") from error
 
 
+def check_detector_weights(path: Path, config: dict[str, Any]) -> None:
+    import numpy as np
+
+    from food_calorie_estimation.vision.detector import DETECTOR_CLASSES, build_head
+
+    try:
+        if tuple(config["classes"]) != DETECTOR_CLASSES or set(config["thresholds"]) != set(DETECTOR_CLASSES):
+            raise ValueError("unexpected detector classes or thresholds")
+        if int(config["input_size"]) < 1 or not 0 < float(config["nms_iou"]) <= 1:
+            raise ValueError("invalid input size or NMS threshold")
+        head = build_head(int(config["hidden_size"]), int(config["width"]))
+        expected = head.state_dict()
+        with np.load(path, allow_pickle=False) as arrays:
+            if set(arrays.files) != set(expected) or any(arrays[k].shape != v.shape for k, v in expected.items()):
+                raise ValueError("weights do not match the detector head")
+    except (KeyError, TypeError, ValueError, RuntimeError, EOFError, BadZipFile, OSError) as error:
+        raise SystemExit(f"ENV008 Invalid detector artifact {path}: {error}") from error
+
+
 def check_artifacts(artifact: Path, detector: Path) -> None:
     model = metadata(artifact)
     if not model.get("weights"):
@@ -62,17 +81,13 @@ def check_artifacts(artifact: Path, detector: Path) -> None:
         raise SystemExit(f"ENV008 Invalid portion model {artifact}: {error}") from error
     detector_weights = detector.with_suffix(".npz")
     if detector.is_file() or detector_weights.is_file():
-        spec = metadata(detector).get("backbone")
+        detector_config = metadata(detector)
+        spec = detector_config.get("backbone")
         if not detector_weights.is_file():
             raise SystemExit(f"ENV005 Missing detector weights: {detector_weights}. Restore the matching NPZ.")
         if not isinstance(spec, dict) or (spec.get("name"), spec.get("revision")) != (backbone.name, backbone.revision):
             raise SystemExit(f"ENV008 Use a detector trained with the same backbone as {artifact}.")
-        try:
-            with ZipFile(detector_weights) as archive:
-                if not archive.namelist() or archive.testzip() is not None:
-                    raise ValueError("empty or corrupted NPZ")
-        except (BadZipFile, OSError, ValueError) as error:
-            raise SystemExit(f"ENV008 Invalid detector weights {detector_weights}: {error}") from error
+        check_detector_weights(detector_weights, detector_config)
     else:
         print(f"Warning: {detector} is absent. Unannotated photos will use whole-frame prediction.", file=sys.stderr)
     check_cache(backbone.name, backbone.revision)

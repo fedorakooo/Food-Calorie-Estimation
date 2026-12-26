@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 from PIL import Image, ImageDraw
 
 from food_calorie_estimation.config import DataConfig, ModelConfig
@@ -169,3 +170,24 @@ def test_detector_reports_only_sources_with_validation_frames(tmp_path: Path) ->
     report = json.loads(metrics.read_text(encoding="utf-8"))
     assert report["validation_frames"] == 18
     assert report["validation_by_source"] == {"test": report["validation"]}
+
+
+def test_detector_preflight_checks_exported_shapes(tmp_path: Path) -> None:
+    from scripts.check_environment import check_detector_weights
+
+    from food_calorie_estimation.vision.detector import DETECTOR_CLASSES, build_head
+
+    path = tmp_path / "detector.json"
+    config = {
+        "classes": DETECTOR_CLASSES,
+        "thresholds": dict.fromkeys(DETECTOR_CLASSES, 0.5),
+        "input_size": 112,
+        "width": 8,
+        "hidden_size": 3,
+        "nms_iou": 0.5,
+    }
+    FoodDetector.save(build_head(3, 8), config, path)
+    check_detector_weights(path.with_suffix(".npz"), config)
+
+    with pytest.raises(SystemExit, match="ENV008"):
+        check_detector_weights(path.with_suffix(".npz"), {**config, "hidden_size": 4})

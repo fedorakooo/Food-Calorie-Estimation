@@ -49,7 +49,8 @@ def test_detector_is_optional_but_must_match_backbone(tmp_path: Path, monkeypatc
     with pytest.raises(SystemExit, match="ENV008"):
         env.check_artifacts(portion, detector)
     np.savez(detector.with_suffix(".npz"), weights=np.ones(1))
-    env.check_artifacts(portion, detector)
+    with pytest.raises(SystemExit, match="ENV008"):
+        env.check_artifacts(portion, detector)
     detector.write_text('{"backbone": {"name": "other", "revision": "other"}}', encoding="utf-8")
     with pytest.raises(SystemExit, match="ENV008"):
         env.check_artifacts(portion, detector)
