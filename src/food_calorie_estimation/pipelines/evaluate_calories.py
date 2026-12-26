@@ -17,12 +17,6 @@ _ESTIMATE_COLUMNS = {
 }
 
 
-def _require_columns(frame: pd.DataFrame, required: set[str], artifact_name: str) -> None:
-    missing = sorted(required.difference(frame.columns))
-    if missing:
-        raise ValueError(f"{artifact_name} is missing required columns: {missing}")
-
-
 def evaluate_calories(
     data_config: DataConfig,
     experiment: ExperimentConfig,
@@ -33,8 +27,13 @@ def evaluate_calories(
 
     observations = pd.read_parquet(data_config.processed_path)
     estimates = pd.read_parquet(estimate_path)
-    _require_columns(observations, _OBSERVATION_COLUMNS, "processed observations")
-    _require_columns(estimates, _ESTIMATE_COLUMNS, "calorie estimates")
+    for frame, required, name in (
+        (observations, _OBSERVATION_COLUMNS, "processed observations"),
+        (estimates, _ESTIMATE_COLUMNS, "calorie estimates"),
+    ):
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            raise ValueError(f"{name} is missing required columns: {missing}")
     if estimates.sample_id.duplicated().any():
         raise ValueError("calorie estimates must contain one row per sample_id")
 

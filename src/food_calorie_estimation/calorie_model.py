@@ -310,20 +310,7 @@ def evaluate_estimates(
 ) -> dict[str, float]:
     """Calculate point and interval diagnostics for held-out calorie estimates."""
 
-    arrays = tuple(np.asarray(values, dtype=float) for values in (actual, estimated, interval_lower, interval_upper))
-    if any(values.ndim != 1 for values in arrays):
-        raise ValueError("evaluation inputs must be one-dimensional arrays")
-    if not len(arrays[0]) or any(len(values) != len(arrays[0]) for values in arrays[1:]):
-        raise ValueError("evaluation inputs must be non-empty and have equal lengths")
-    if not all(np.all(np.isfinite(values)) for values in arrays):
-        raise ValueError("evaluation inputs must be finite")
-    actual_values, estimated_values, lower_values, upper_values = arrays
-    if np.any(actual_values < 0) or np.any(estimated_values < 0):
-        raise ValueError("actual and estimated calories must be non-negative")
-    if np.any(lower_values > upper_values):
-        raise ValueError("interval lower bounds cannot exceed upper bounds")
-
     return {
-        **evaluate_point_estimates(actual_values, estimated_values),
-        **evaluate_interval_predictions(actual_values, lower_values, upper_values, interval_level),
+        **evaluate_point_estimates(actual, estimated),
+        **evaluate_interval_predictions(actual, interval_lower, interval_upper, interval_level),
     }

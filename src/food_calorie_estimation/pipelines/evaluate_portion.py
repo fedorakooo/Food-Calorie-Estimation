@@ -15,7 +15,7 @@ from food_calorie_estimation.calorie_model import (
 )
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig
 from food_calorie_estimation.data.ingest import load_energy_density
-from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap, _interval_payload
+from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
 from food_calorie_estimation.pipelines.extract_features import portion_settings
 from food_calorie_estimation.pipelines.train_portion import (
     PortionDataset,
@@ -92,7 +92,7 @@ def probabilistic_metrics(
         "source_groups": int(len(np.unique(groups))),
         **{name: statistic(everything) for name, statistic in statistics.items()},
         "bootstrap_95_ci": {
-            name: _interval_payload(_cluster_bootstrap(groups, seed + offset, statistic))
+            name: _cluster_bootstrap(groups, seed + offset, statistic)
             for offset, (name, statistic) in enumerate(statistics.items())
         },
     }
@@ -113,7 +113,7 @@ def paired_difference(first: pd.DataFrame, second: pd.DataFrame, groups: np.ndar
     result: dict[str, object] = {}
     for offset, (name, delta) in enumerate(deltas.items()):
         interval = _cluster_bootstrap(groups, seed + offset, lambda rows, delta=delta: float(delta[rows].mean()))
-        result[name] = {"difference": float(delta.mean()), "bootstrap_95_ci": _interval_payload(interval)}
+        result[name] = {"difference": float(delta.mean()), "bootstrap_95_ci": interval}
     return result
 
 

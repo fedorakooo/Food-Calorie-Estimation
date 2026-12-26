@@ -3,6 +3,7 @@ import pytest
 
 from food_calorie_estimation.calorie_model import (
     empirical_crps,
+    evaluate_estimates,
     fit_empirical_distributions,
     mixture_moments,
     predict_hard_class_mean,
@@ -101,3 +102,22 @@ def test_prediction_warning_codes_report_low_confidence_and_discarded_mass() -> 
         "portion_and_recipe_unobserved",
         "unsupported_class_probability_discarded",
     ]
+
+
+@pytest.mark.parametrize(
+    ("actual", "estimated", "lower", "upper", "level", "message"),
+    [
+        ([], [], [], [], 0.9, "non-empty"),
+        ([10], [10, 20], [5], [15], 0.9, "equal lengths"),
+        ([10], [10], [5, 6], [15], 0.9, "equal lengths"),
+        ([[10]], [10], [5], [15], 0.9, "one-dimensional"),
+        ([10], [np.nan], [5], [15], 0.9, "finite"),
+        ([10], [10], [5], [np.inf], 0.9, "finite"),
+        ([10], [-1], [5], [15], 0.9, "non-negative"),
+        ([10], [10], [15], [5], 0.9, "lower bounds"),
+        ([10], [10], [5], [15], 1, "between 0 and 1"),
+    ],
+)
+def test_evaluation_rejects_invalid_inputs(actual, estimated, lower, upper, level, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        evaluate_estimates(np.asarray(actual), np.asarray(estimated), np.asarray(lower), np.asarray(upper), level)

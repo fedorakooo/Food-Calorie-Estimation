@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from food_calorie_estimation.config import DataConfig, ExperimentConfig
-from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap, _interval_payload
+from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
 from food_calorie_estimation.pipelines.predict_portion import _backbone_spec, _energy_density, infer_items
 from food_calorie_estimation.pipelines.train_detector import detection_frames, match_detections
 from food_calorie_estimation.portion_model import PortionModel
@@ -93,7 +93,7 @@ def _error_summary(
     }
     if groups is not None and len(set(groups.tolist())) > 1:
         interval = _cluster_bootstrap(groups, seed, lambda rows: float(np.abs(error[rows]).mean()))
-        summary["mae_bootstrap_95_ci"] = _interval_payload(interval)
+        summary["mae_bootstrap_95_ci"] = interval
     return summary
 
 

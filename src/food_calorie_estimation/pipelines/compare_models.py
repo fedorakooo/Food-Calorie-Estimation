@@ -8,7 +8,7 @@ import pandas as pd
 
 from food_calorie_estimation.calorie_model import (
     empirical_crps,
-    evaluate_interval_predictions,
+    evaluate_estimates,
     evaluate_point_estimates,
     fit_empirical_distributions,
     hard_class_indices,
@@ -27,12 +27,6 @@ _BOOTSTRAP_RESAMPLES = 2_000
 _BOOTSTRAP_CONFIDENCE_LEVEL = 0.95
 
 
-def _require_columns(frame: pd.DataFrame, required: set[str], artifact_name: str) -> None:
-    missing = sorted(required.difference(frame.columns))
-    if missing:
-        raise ValueError(f"{artifact_name} is missing required columns: {missing}")
-
-
 def _sample_summary(
     samples: np.ndarray,
     expected: np.ndarray,
@@ -47,25 +41,6 @@ def _sample_summary(
     return summary
 
 
-def _probabilistic_metrics(
-    actual: np.ndarray,
-    expected: np.ndarray,
-    summary: pd.DataFrame,
-    samples: np.ndarray,
-    interval_level: float,
-) -> dict[str, float]:
-    return {
-        **evaluate_point_estimates(actual, expected),
-        **evaluate_interval_predictions(
-            actual,
-            summary.interval_lower_kcal.to_numpy(),
-            summary.interval_upper_kcal.to_numpy(),
-            interval_level,
-        ),
-        "mean_crps_kcal": float(empirical_crps(actual, samples).mean()),
-    }
-
-
 def _spearman(first: np.ndarray, second: np.ndarray) -> float | None:
     first_ranks = pd.Series(first).rank(method="average").to_numpy()
     second_ranks = pd.Series(second).rank(method="average").to_numpy()
@@ -78,7 +53,7 @@ def _cluster_bootstrap(
     group_ids: np.ndarray,
     seed: int,
     statistic: object,
-) -> tuple[float, float] | None:
+) -> dict[str, float] | None:
     """Return a percentile CI while resampling independent source groups."""
 
     groups = np.unique(group_ids)
@@ -96,13 +71,7 @@ def _cluster_bootstrap(
     if not values:
         return None
     alpha = (1 - _BOOTSTRAP_CONFIDENCE_LEVEL) / 2
-    return float(np.quantile(values, alpha)), float(np.quantile(values, 1 - alpha))
-
-
-def _interval_payload(interval: tuple[float, float] | None) -> dict[str, float] | None:
-    if interval is None:
-        return None
-    return {"lower": interval[0], "upper": interval[1]}
+    return {"lower": float(np.quantile(values, alpha)), "upper": float(np.quantile(values, 1 - alpha))}
 
 
 def _prediction_bootstrap_intervals(
@@ -133,7 +102,7 @@ def _prediction_bootstrap_intervals(
     if crps is not None:
         statistics["mean_crps_kcal"] = lambda indices: crps[indices].mean()
     return {
-        name: _interval_payload(_cluster_bootstrap(group_ids, seed + offset, statistic))
+        name: _cluster_bootstrap(group_ids, seed + offset, statistic)
         for offset, (name, statistic) in enumerate(statistics.items())
     }
 
@@ -176,28 +145,21 @@ def _confidence_diagnostics(
         }
         for decile, (_, group) in enumerate(frame.groupby("confidence_decile", observed=True))
     ]
-    correlations = {
-        "top_probability_vs_absolute_error_spearman": _spearman(confidence, absolute_error),
-        "entropy_vs_absolute_error_spearman": _spearman(entropy, absolute_error),
-        "entropy_vs_interval_width_spearman": _spearman(entropy, width),
-    }
     correlation_pairs = {
         "top_probability_vs_absolute_error_spearman": (confidence, absolute_error),
         "entropy_vs_absolute_error_spearman": (entropy, absolute_error),
         "entropy_vs_interval_width_spearman": (entropy, width),
     }
     bootstrap_intervals = {
-        name: _interval_payload(
-            _cluster_bootstrap(
-                group_ids,
-                seed + offset,
-                lambda indices, pair=pair: _spearman(pair[0][indices], pair[1][indices]),
-            )
+        name: _cluster_bootstrap(
+            group_ids,
+            seed + offset,
+            lambda indices, pair=pair: _spearman(pair[0][indices], pair[1][indices]),
         )
         for offset, (name, pair) in enumerate(correlation_pairs.items())
     }
     return {
-        **correlations,
+        **{name: _spearman(*pair) for name, pair in correlation_pairs.items()},
         "bootstrap_95_ci": bootstrap_intervals,
         "confidence_deciles": deciles,
     }
@@ -238,8 +200,13 @@ def compare_models(
 
     observations = pd.read_parquet(data_config.processed_path)
     probabilities = pd.read_parquet(probability_path)
-    _require_columns(observations, _OBSERVATION_COLUMNS, "processed observations")
-    _require_columns(probabilities, _PROBABILITY_COLUMNS, "class probabilities")
+    for frame, required, name in (
+        (observations, _OBSERVATION_COLUMNS, "processed observations"),
+        (probabilities, _PROBABILITY_COLUMNS, "class probabilities"),
+    ):
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            raise ValueError(f"{name} is missing required columns: {missing}")
     if observations.sample_id.duplicated().any():
         raise ValueError("processed observations must contain unique sample_id values")
     if probabilities.duplicated(["sample_id", "class_name"]).any():
@@ -330,16 +297,16 @@ def compare_models(
     )
     hard_predictions = pd.concat(
         [
-            common.assign(model_id="M2", model_name="hard_class_distribution").reset_index(drop=True),
-            hard_summary.reset_index(drop=True),
+            common.assign(model_id="M2", model_name="hard_class_distribution"),
+            hard_summary,
         ],
         axis=1,
     )
     hard_predictions["crps_kcal"] = hard_crps
     mixture_predictions = pd.concat(
         [
-            common.assign(model_id="M3", model_name="probability_mixture").reset_index(drop=True),
-            mixture_summary.reset_index(drop=True),
+            common.assign(model_id="M3", model_name="probability_mixture"),
+            mixture_summary,
         ],
         axis=1,
     )
@@ -370,7 +337,14 @@ def compare_models(
             "M2": {
                 "name": "hard_class_distribution",
                 "uncertainty": "top-class empirical bootstrap",
-                **_probabilistic_metrics(actual, hard_mean, hard_summary, hard_samples, experiment.interval_level),
+                **evaluate_estimates(
+                    actual,
+                    hard_mean,
+                    hard_summary.interval_lower_kcal.to_numpy(),
+                    hard_summary.interval_upper_kcal.to_numpy(),
+                    experiment.interval_level,
+                ),
+                "mean_crps_kcal": float(hard_crps.mean()),
                 "bootstrap_95_ci": _prediction_bootstrap_intervals(
                     group_ids, actual, hard_mean, hard_summary, hard_crps, experiment.seed + 100
                 ),
@@ -378,13 +352,14 @@ def compare_models(
             "M3": {
                 "name": "probability_mixture",
                 "uncertainty": "class-probability empirical mixture",
-                **_probabilistic_metrics(
+                **evaluate_estimates(
                     actual,
                     mixture_mean,
-                    mixture_summary,
-                    mixture_samples,
+                    mixture_summary.interval_lower_kcal.to_numpy(),
+                    mixture_summary.interval_upper_kcal.to_numpy(),
                     experiment.interval_level,
                 ),
+                "mean_crps_kcal": float(mixture_crps.mean()),
                 "bootstrap_95_ci": _prediction_bootstrap_intervals(
                     group_ids, actual, mixture_mean, mixture_summary, mixture_crps, experiment.seed + 200
                 ),
