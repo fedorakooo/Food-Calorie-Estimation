@@ -351,16 +351,16 @@ def train_detector(
     validation_rows = np.flatnonzero(selected.split == "validation")
     head = fit_head(tokens, selected, train_rows, settings, seed)
     validation = score_head(head, tokens, selected, validation_rows, settings.nms_iou) if len(validation_rows) else {}
+    validation_sources = selected.source_dataset.to_numpy()[validation_rows]
     by_source = {
         str(source): score_head(
             head,
             tokens,
             selected,
-            validation_rows[(selected.source_dataset == source).to_numpy()[validation_rows]],
+            validation_rows[validation_sources == source],
             settings.nms_iou,
         )
-        for source in selected.source_dataset.unique()
-        if len(validation_rows)
+        for source in pd.unique(validation_sources)
     }
     metadata: dict[str, Any] = {
         "detector_version": settings.version,

@@ -44,7 +44,7 @@ class _PatchBackbone(_FakeBackbone):
         return pixels.reshape(len(images), grid, _PATCH, grid, _PATCH, 3).mean(axis=(2, 4)) - 0.5
 
 
-def _with_detector(tmp_path: Path, model: ModelConfig) -> ModelConfig:
+def _with_detector(tmp_path: Path, model: ModelConfig, epochs: int = 40) -> ModelConfig:
     settings = {
         "version": "detector-test-v1",
         "input_size": 112,
@@ -52,7 +52,7 @@ def _with_detector(tmp_path: Path, model: ModelConfig) -> ModelConfig:
         "tokens_path": str(tmp_path / "detector-tokens.npy"),
         "max_train_frames": 40,
         "max_validation_frames": 18,
-        "epochs": 40,
+        "epochs": epochs,
         "batch_size": 8,
         "learning_rate": 0.01,
         "nms_iou": 0.5,
@@ -205,3 +205,22 @@ def test_blank_photo_falls_back_to_the_whole_frame(tmp_path: Path) -> None:
 
     assert result["mode"] == "image" and result["n_items"] == 1
     assert "no_food_detected" in result["items"][0]["warnings"]  # type: ignore[index]
+
+
+def test_detector_reports_only_sources_with_validation_frames(tmp_path: Path) -> None:
+    data, model, _ = _configs(tmp_path)
+    _write_dataset(tmp_path, data, model)
+    _write_images(tmp_path, data, model)
+    observations = pd.read_parquet(data.processed_path)
+    observations.loc[observations.split == "train", "source_dataset"] = "train_only"
+    observations.to_parquet(data.processed_path, index=False)
+
+    model = _with_detector(tmp_path, model, epochs=1)
+    assert model.portion_model is not None
+    backbone = _PatchBackbone(backbone_spec(model.portion_model.backbone))
+    metrics = tmp_path / "metrics.json"
+    train_detector(data, model, 3, tmp_path / "detector.json", metrics, backbone=backbone)  # type: ignore[arg-type]
+
+    report = json.loads(metrics.read_text(encoding="utf-8"))
+    assert report["validation_frames"] == 18
+    assert report["validation_by_source"] == {"test": report["validation"]}
