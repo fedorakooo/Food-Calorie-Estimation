@@ -1,13 +1,11 @@
 from pathlib import Path
-from typing import Any, Literal, overload
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class StrictConfig(BaseModel):
-    """Base configuration that rejects misspelled or undocumented fields."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -73,8 +71,6 @@ class ExperimentConfig(StrictConfig):
 
 
 class ClassifierSettings(StrictConfig):
-    """Settings for the lightweight, reproducible image classifier baseline."""
-
     name: str = Field(min_length=1)
     version: str = Field(min_length=1)
     input_size: int = Field(ge=16)
@@ -82,8 +78,6 @@ class ClassifierSettings(StrictConfig):
 
 
 class CalorieModelSettings(StrictConfig):
-    """Reserved validated settings for the next calorie-distribution stage."""
-
     distribution: str = Field(min_length=1)
     small_class_policy: str = Field(min_length=1)
     minimum_class_size: int = Field(ge=2)
@@ -139,32 +133,18 @@ class DetectorSettings(StrictConfig):
 
 
 class ModelConfig(StrictConfig):
-    """Model configuration used by the vision and calorie-model pipelines."""
-
     classifier: ClassifierSettings
     calorie_model: CalorieModelSettings
     portion_model: PortionModelSettings | None = None
     detector: DetectorSettings | None = None
 
 
-@overload
-def load_yaml_config(path: str | Path, model: type[DataConfig]) -> DataConfig: ...
-
-
-@overload
-def load_yaml_config(path: str | Path, model: type[ExperimentConfig]) -> ExperimentConfig: ...
-
-
-@overload
-def load_yaml_config(path: str | Path, model: type[ModelConfig]) -> ModelConfig: ...
-
-
-def load_yaml_config(path: str | Path, model: type[StrictConfig]) -> StrictConfig:
+def load_yaml_config[T: StrictConfig](path: str | Path, model: type[T]) -> T:
     """Read a YAML mapping and validate it against a configuration model."""
 
     config_path = Path(path)
     with config_path.open(encoding="utf-8") as stream:
-        data: Any = yaml.safe_load(stream)
+        data = yaml.safe_load(stream)
     if not isinstance(data, dict):
         raise ValueError(f"Configuration at {config_path} must be a YAML mapping")
     return model.model_validate(data)
