@@ -8,15 +8,32 @@ from food_calorie_estimation.data.ingest import load_energy_density, parse_ecust
 from food_calorie_estimation.data.split import assign_group_safe_splits
 
 
-def test_parse_ecustfd_filename() -> None:
-    assert parse_ecustfd_filename("fired_dough_twist001T(12).JPG") == (
-        "fired_dough_twist001",
-        "T",
-        12,
-    )
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("fired_dough_twist001T(12).JPG", ("fired_dough_twist001", "T", 12)),
+        ("images/apple001s(002).jpeg", ("apple001", "S", 2)),
+        ("mix(apple)001T(0).jpg", ("mix(apple)001", "T", 0)),
+    ],
+)
+def test_parse_ecustfd_filename(filename: str, expected: tuple[str, str, int]) -> None:
+    assert parse_ecustfd_filename(filename) == expected
 
 
-@pytest.mark.parametrize("filename", ["apple001.JPG", "apple001X(1).JPG", "apple001T(x).JPG"])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "apple001.JPG",
+        "apple001X(1).JPG",
+        "apple001T(x).JPG",
+        "apple001T().jpg",
+        "apple001T(-1).jpg",
+        "apple001T(1).png",
+        "apple001T(1.jpg",
+        "apple001T(1)).jpg",
+        "T(1).jpg",
+    ],
+)
 def test_invalid_ecustfd_filename_is_rejected(filename: str) -> None:
     with pytest.raises(ValueError, match="Unsupported"):
         parse_ecustfd_filename(filename)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import xml.etree.ElementTree as element_tree
 from collections import Counter
 from dataclasses import dataclass, field
@@ -14,10 +13,6 @@ from PIL import Image, UnidentifiedImageError
 
 from food_calorie_estimation.config import DataConfig
 
-_FILENAME_PATTERN = re.compile(
-    r"^(?P<portion_id>.+?)(?P<view>[TS])\((?P<frame>\d+)\)\.(?P<extension>jpe?g)$",
-    re.IGNORECASE,
-)
 _NON_FOOD_LABELS = frozenset({"coin"})
 _BOX_COLUMNS = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
 _COIN_COLUMNS = ("coin_xmin", "coin_ymin", "coin_xmax", "coin_ymax")
@@ -70,12 +65,18 @@ def load_energy_density_cv(path: Path, reviewed_cv: float, approximate_cv: float
 
 
 def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
-    """Return source portion ID, view, and frame from an ECUSTFD filename."""
-
-    match = _FILENAME_PATTERN.match(Path(filename).name)
-    if match is None:
+    path = Path(filename)
+    portion_view, separator, frame = path.stem.rpartition("(")
+    if (
+        path.suffix.lower() not in {".jpg", ".jpeg"}
+        or not separator
+        or len(portion_view) < 2
+        or portion_view[-1].upper() not in {"T", "S"}
+        or not frame.endswith(")")
+        or not frame[:-1].isdecimal()
+    ):
         raise ValueError(f"Unsupported ECUSTFD filename: {filename}")
-    return match["portion_id"], match["view"].upper(), int(match["frame"])
+    return portion_view[:-1], portion_view[-1].upper(), int(frame[:-1])
 
 
 def load_energy_density(path: Path) -> dict[str, float]:
@@ -126,18 +127,6 @@ def load_mass_records(workbook: Path) -> dict[tuple[str, str], float]:
     return records
 
 
-def _image_metadata(image_path: Path) -> tuple[int, int, str]:
-    """Verify an image can be decoded, then return its dimensions and hash."""
-
-    with Image.open(image_path) as image:
-        image.verify()
-    with Image.open(image_path) as image:
-        rgb = image.convert("RGB")
-        width, height = rgb.size
-    digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
-    return width, height, digest
-
-
 Box = tuple[float, float, float, float]
 
 
@@ -158,7 +147,10 @@ def _object_box(node: element_tree.Element) -> Box | None:
 def read_annotation_objects(annotation_path: Path) -> tuple[list[tuple[str, Box | None]], list[Box]]:
     """Return (food label, box) pairs and the boxes of reference coins from one VOC file."""
 
-    root = element_tree.parse(annotation_path).getroot()
+    return _annotation_objects(element_tree.parse(annotation_path).getroot())
+
+
+def _annotation_objects(root: element_tree.Element) -> tuple[list[tuple[str, Box | None]], list[Box]]:
     foods: list[tuple[str, Box | None]] = []
     coins: list[Box] = []
     for node in root.findall("object"):
@@ -189,7 +181,8 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
     for annotation_path in sorted(annotations_root.glob("*.xml")):
         report.annotations_seen += 1
         try:
-            filename = element_tree.parse(annotation_path).findtext("filename")
+            annotation = element_tree.parse(annotation_path)
+            filename = annotation.findtext("filename")
             if not filename:
                 raise ValueError("annotation_missing_filename")
             portion_id, view, frame = parse_ecustfd_filename(filename)
@@ -198,7 +191,7 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
             continue
 
         image_path = images_root / filename
-        labels, coins = read_annotation_objects(annotation_path)
+        labels, coins = _annotation_objects(annotation.getroot())
         report.food_objects_seen += len(labels)
         if len(coins) != 1:
             report.coin_count_exceptions[filename] = len(coins)
@@ -208,7 +201,11 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
             report.exclusion_counts["missing_image"] += len(labels)
             continue
         try:
-            width, height, image_hash = _image_metadata(image_path)
+            with Image.open(image_path) as image:
+                image.verify()
+            with Image.open(image_path) as image:
+                width, height = image.convert("RGB").size
+            image_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
         except (OSError, UnidentifiedImageError):
             report.unreadable_images.append(filename)
             report.exclusion_counts["unreadable_image"] += len(labels)
@@ -219,6 +216,7 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
             food_class = raw_label.lower().replace(" ", "_")
             mass_g = mass_records.get((portion_id, food_class))
             density = densities.get(food_class)
+            calories = None
             if box is None:
                 exclusion_reason = "missing_bounding_box"
             elif mass_g is None:
@@ -227,15 +225,11 @@ def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
                 exclusion_reason = "missing_energy_density"
             else:
                 exclusion_reason = None
-            if exclusion_reason is None:
-                assert mass_g is not None
-                assert density is not None
                 calories = mass_g * density / 100
-                eligible = True
+            eligible = exclusion_reason is None
+            if exclusion_reason is None:
                 report.eligible_rows += 1
             else:
-                calories = None
-                eligible = False
                 report.exclusion_counts[exclusion_reason] += 1
             report.class_counts[food_class] += 1
             rows.append(
