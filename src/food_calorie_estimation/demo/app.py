@@ -20,7 +20,6 @@ from food_calorie_estimation.vision.embeddings import BackboneSpec, FrozenBackbo
 _ARTIFACT = Path("artifacts/models/portion-model.json")
 _DETECTOR = Path("artifacts/models/food-detector.json")
 _ECUSTFD = Path("data/raw/ecustfd")
-# Prepared observation tables: dataset labels for known photos and the example cases.
 _OBSERVATIONS = (
     Path("data/processed/observations.parquet"),
     Path("data/processed/fpb-observations.parquet"),
@@ -53,8 +52,6 @@ _PHOTO_ONLY = "class_never_weighed"
 
 @dataclass(frozen=True)
 class _Truth:
-    """Dataset label of a known photo: the foods on it and, when weighed, their total mass and calories."""
-
     source: str
     split: str | None
     classes: tuple[str, ...]
@@ -137,8 +134,6 @@ def _pick_cases(
 
 
 def _vocabulary_text(labels: list[str], photo_only: set[str], observations: pd.DataFrame) -> str:
-    """Markdown list of the classes the model can name, grouped by how their mass is known."""
-
     weighed = observations[observations["portion_mass_g"].notna()]
     groups = [
         (title, sorted(set(weighed.loc[weighed["source_dataset"] == source, "food_class"])))
@@ -233,8 +228,6 @@ def _signed(value: float, reference: float, unit: str) -> str:
 
 
 def _truth_text(result: dict[str, Any], truth: _Truth) -> list[str]:
-    """Compare the estimate with the dataset label of a known photo."""
-
     lines = [f"### Dataset label ({_SOURCE_TEXT.get(truth.source, truth.source)}, split: {truth.split or 'none'})"]
     if truth.split in {"train", "validation"}:
         lines.append("- This photo was used for fitting: the estimate is optimistic.")
@@ -358,8 +351,6 @@ def _confidence(probability: float) -> str:
 
 
 def _headline(result: dict[str, Any], truth: _Truth | None = None) -> str:
-    """HTML result card: total calories, the likely range and the food weight in plain words."""
-
     total = result["total_calories_kcal"]
     level = round(float(result["interval_level"]) * 100)
     count = int(result["n_items"])
@@ -383,8 +374,6 @@ def _headline(result: dict[str, Any], truth: _Truth | None = None) -> str:
 
 
 def _tips(result: dict[str, Any]) -> str:
-    """Plain-language notes about what limits this estimate; empty when there is nothing to say."""
-
     codes = {code for item in result["items"] for code in item["warnings"]}
     tips = [tip for code, tip in _TIPS.items() if code in codes]
     if not tips:

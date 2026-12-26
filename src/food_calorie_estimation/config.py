@@ -140,8 +140,6 @@ class ModelConfig(StrictConfig):
 
 
 def load_yaml_config[T: StrictConfig](path: str | Path, model: type[T]) -> T:
-    """Read a YAML mapping and validate it against a configuration model."""
-
     config_path = Path(path)
     with config_path.open(encoding="utf-8") as stream:
         data = yaml.safe_load(stream)

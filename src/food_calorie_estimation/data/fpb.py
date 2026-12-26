@@ -123,8 +123,6 @@ def _image_metadata(image_path: Path) -> tuple[int, int, str]:
 
 
 def build_fpb_observations(config: FpbSourceConfig, densities: dict[str, float]) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Build one row per FPB image/food item in the canonical observation schema."""
-
     root = config.raw_root
     names = _class_names(root)
     exclusions: Counter[str] = Counter()

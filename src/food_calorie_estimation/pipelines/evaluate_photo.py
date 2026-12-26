@@ -51,8 +51,6 @@ def _simulate_items(
     experiment: ExperimentConfig,
     key: str,
 ) -> dict[str, np.ndarray]:
-    """Class, mass and calorie draws for the given food boxes of one frame."""
-
     mode, probabilities, log_mass = infer_items(model, extractor, image, boxes, coin)
     simulation = simulate_portion_calories(
         probabilities,
@@ -141,8 +139,6 @@ def _totals_summary(frames: pd.DataFrame, interval_level: float, seed: int) -> d
 def summarize_photo_evaluation(
     frames: pd.DataFrame, items: pd.DataFrame, interval_level: float, seed: int
 ) -> dict[str, dict[str, object]]:
-    """Metrics per data source from per-frame and per-detection records."""
-
     metrics: dict[str, dict[str, object]] = {}
     for source, table in frames.groupby("source_dataset"):
         rows = items[items.source_dataset == source]

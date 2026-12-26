@@ -132,8 +132,6 @@ def build_head(hidden_size: int, width: int) -> Any:
 
 
 class FoodDetector:
-    """Food and reference-coin detector: a frozen DINOv2 backbone plus a small trained head."""
-
     def __init__(self, head: Any, metadata: dict[str, Any], backbone: FrozenBackbone) -> None:
         import torch
 

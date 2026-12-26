@@ -221,8 +221,6 @@ def _loss(torch: Any, logits: Any, log_distances: Any, classes: Any, targets: An
 
 
 def fit_head(tokens: np.ndarray, frames: pd.DataFrame, rows: np.ndarray, settings: DetectorSettings, seed: int) -> Any:
-    """Train the detection head on cached patch tokens of the given frame rows."""
-
     import torch
 
     torch.manual_seed(seed)
@@ -299,8 +297,6 @@ def detection_summary(scores: np.ndarray, hits: np.ndarray, n_truth: int) -> dic
 def score_head(
     head: Any, tokens: np.ndarray, frames: pd.DataFrame, rows: np.ndarray, nms_iou: float, batch_size: int = 32
 ) -> dict[str, dict[str, float]]:
-    """Validation metrics per detector class for the given frame rows."""
-
     import torch
 
     records = list(frames.itertuples())
@@ -334,8 +330,6 @@ def train_detector(
     metrics_path: Path,
     backbone: FrozenBackbone | None = None,
 ) -> Path:
-    """Fit the food / coin detection head and write its artifact with validation metrics."""
-
     settings = detector_settings(model_config)
     spec = backbone_spec(portion_settings(model_config).backbone)
     frames = detection_frames(data_config)

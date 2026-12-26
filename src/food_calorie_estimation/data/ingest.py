@@ -20,8 +20,6 @@ _COIN_COLUMNS = ("coin_xmin", "coin_ymin", "coin_xmax", "coin_ymax")
 
 @dataclass
 class AuditReport:
-    """Counts and exceptions from one raw-data preparation run."""
-
     annotations_seen: int = 0
     food_objects_seen: int = 0
     eligible_rows: int = 0
@@ -80,7 +78,7 @@ def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
 
 
 def load_energy_density(path: Path) -> dict[str, float]:
-    """Load only reviewed non-negative kcal-per-100-g entries from a YAML mapping."""
+    """Load sourced kcal per 100 g, including approximate values, and skip missing densities."""
 
     with path.open(encoding="utf-8") as stream:
         data = yaml.safe_load(stream) or {}
@@ -167,8 +165,6 @@ def _annotation_objects(root: element_tree.Element) -> tuple[list[tuple[str, Box
 
 
 def build_observations(config: DataConfig) -> tuple[pd.DataFrame, AuditReport]:
-    """Build one row per source image/food item without hiding validation errors."""
-
     raw_root = config.raw_root
     images_root = raw_root / config.images_dir
     annotations_root = raw_root / config.annotations_dir

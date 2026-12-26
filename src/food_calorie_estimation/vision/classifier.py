@@ -22,8 +22,6 @@ def image_feature(path: str | Path, input_size: int) -> np.ndarray:
 
 @dataclass(frozen=True)
 class CentroidClassifier:
-    """Nearest-centroid classifier that exposes class logits rather than labels only."""
-
     labels: tuple[str, ...]
     centroids: np.ndarray
     scale: float

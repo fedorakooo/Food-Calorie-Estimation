@@ -22,8 +22,6 @@ def fit_temperature(logits: np.ndarray, target_indices: np.ndarray) -> float:
 
 
 def calibration_metrics(logits: np.ndarray, target_indices: np.ndarray, temperature: float) -> dict[str, float]:
-    """Compute reproducible validation classification/calibration diagnostics."""
-
     probabilities = softmax(logits, temperature)
     one_hot = np.eye(probabilities.shape[1])[target_indices]
     return {
@@ -63,8 +61,6 @@ def macro_f1(predicted: np.ndarray, target_indices: np.ndarray, n_classes: int) 
 
 
 def classification_metrics(probabilities: np.ndarray, target_indices: np.ndarray) -> dict[str, float]:
-    """Compute accuracy, macro-F1 and calibration diagnostics from probabilities."""
-
     if probabilities.ndim != 2 or len(probabilities) != len(target_indices) or not len(target_indices):
         raise ValueError("classification metrics need one probability row per target")
     one_hot = np.eye(probabilities.shape[1])[target_indices]

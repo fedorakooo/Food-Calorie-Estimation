@@ -16,8 +16,6 @@ def prepare_data(
     audit_path: Path,
     split_path: Path,
 ) -> None:
-    """Create the canonical table and audit report for a configured data source."""
-
     observations, report = build_observations(config)
     # Split every row that has a box and a measured mass, so classes without a reviewed
     # energy density still train the classifier and mass model in the same locked split.

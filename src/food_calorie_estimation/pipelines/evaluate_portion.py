@@ -218,8 +218,6 @@ def mass_metrics(
     interval_level: float,
     seed: int,
 ) -> dict[str, object]:
-    """Evaluate predicted grams and the residual-based mass interval."""
-
     lower, upper = mass_interval(probabilities, log_mass_mean, residuals, interval_level, seed)
     frame = pd.DataFrame(
         {
@@ -252,8 +250,6 @@ def _unit_positions(units: np.ndarray) -> list[np.ndarray]:
 
 
 def _aggregate(values: np.ndarray, positions: list[np.ndarray] | np.ndarray) -> np.ndarray:
-    """Average per-frame predictions over the frames of each multi-view input."""
-
     return np.array([values[index].mean(axis=0) for index in positions])
 
 

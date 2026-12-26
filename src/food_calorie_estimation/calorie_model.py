@@ -8,7 +8,6 @@ import numpy as np
 def fit_empirical_distributions(
     calories: np.ndarray, labels: np.ndarray, minimum_class_size: int
 ) -> dict[str, np.ndarray]:
-    """Fit class-conditional empirical calorie distributions."""
     result: dict[str, np.ndarray] = {}
     for label in sorted(set(labels.tolist())):
         values = np.asarray(calories[labels == label], dtype=float)
@@ -78,8 +77,6 @@ def prediction_warning_codes(
     supported_probability_mass: np.ndarray,
     low_confidence_threshold: float = 0.5,
 ) -> list[list[str]]:
-    """Return stable warning codes for user-facing calorie predictions."""
-
     probabilities = np.asarray(normalized_probabilities, dtype=float)
     supported_mass = np.asarray(supported_probability_mass, dtype=float)
     if probabilities.ndim != 2 or supported_mass.ndim != 1:
@@ -227,8 +224,6 @@ def summarize_simulations(samples: np.ndarray, interval_level: float) -> list[di
 
 
 def evaluate_point_estimates(actual: np.ndarray, estimated: np.ndarray) -> dict[str, float]:
-    """Calculate point-prediction diagnostics for held-out observations."""
-
     actual_values = np.asarray(actual, dtype=float)
     estimated_values = np.asarray(estimated, dtype=float)
     if actual_values.ndim != 1 or estimated_values.ndim != 1:
@@ -308,8 +303,6 @@ def evaluate_estimates(
     interval_upper: np.ndarray,
     interval_level: float = 0.9,
 ) -> dict[str, float]:
-    """Calculate point and interval diagnostics for held-out calorie estimates."""
-
     return {
         **evaluate_point_estimates(actual, estimated),
         **evaluate_interval_predictions(actual, interval_lower, interval_upper, interval_level),
