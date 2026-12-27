@@ -84,6 +84,10 @@ def materialize_images(config: Food101SourceConfig, seed: int) -> list[tuple[Pat
                         if not target.is_file():
                             target.parent.mkdir(parents=True, exist_ok=True)
                             target.write_bytes(record["image"]["bytes"])
+                        elif target.read_bytes() != record["image"]["bytes"]:
+                            raise ValueError(
+                                f"MLC001: {target} differs from Food-101 shard; move it aside and rerun prepare-data"
+                            )
                         written.append((target, source_split, label))
                     position += 1
     return written

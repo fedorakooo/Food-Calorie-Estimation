@@ -88,3 +88,14 @@ def test_build_food101_observations_samples_aliases_and_marks_rows_class_only(tm
     # A second run reuses the written files and yields the same table.
     again, _ = build_food101_observations(config, {"doughnut": 434.0}, seed=7)
     assert again.sample_id.tolist() == observations.sample_id.tolist()
+
+
+def test_changed_materialized_image_is_preserved_and_rejected(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    observations, _ = build_food101_observations(config, {}, seed=7)
+    path = Path(observations.image_path.iloc[0])
+    changed = _jpeg(251)
+    path.write_bytes(changed)
+    with pytest.raises(ValueError, match="MLC001"):
+        build_food101_observations(config, {}, seed=7)
+    assert path.read_bytes() == changed
