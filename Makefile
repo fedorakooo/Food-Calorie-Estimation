@@ -9,7 +9,7 @@ export IMAGE
 export GRADIO_ANALYTICS_ENABLED := False
 
 .PHONY: help setup doctor dev lint format format-check typecheck architecture conventions
-.PHONY: test test-unit test-integration test-model smoke check-fast check
+.PHONY: test test-unit test-integration test-model test-ml-contracts smoke check-fast check
 .PHONY: prepare-data extract-features train-portion train-detector evaluate-portion evaluate-photo inference
 
 help:
@@ -21,7 +21,7 @@ help:
 	  'check                All checks including types and offline integration tests' \
 	  'lint format-check typecheck architecture conventions' \
 	  'format               Apply Ruff fixes and Black formatting' \
-	  'test test-unit test-integration test-model smoke' \
+	  'test test-unit test-integration test-model test-ml-contracts smoke' \
 	  'inference            Predict offline with IMAGE=path [ARTIFACT=path]' \
 	  'Explicit ML jobs (require data and may write artifacts):' \
 	  'prepare-data extract-features train-portion train-detector evaluate-portion evaluate-photo'
@@ -37,9 +37,9 @@ doctor:
 	poetry check --lock
 	$(RUN) scripts/check_environment.py --mode check
 
-dev inference test test-unit test-integration test-model smoke: export HF_HUB_OFFLINE := 1
-test test-unit test-integration test-model smoke: export OMP_NUM_THREADS := 1
-test test-unit test-integration test-model smoke: export OPENBLAS_NUM_THREADS := 1
+dev inference test test-unit test-integration test-model test-ml-contracts smoke: export HF_HUB_OFFLINE := 1
+test test-unit test-integration test-model test-ml-contracts smoke: export OMP_NUM_THREADS := 1
+test test-unit test-integration test-model test-ml-contracts smoke: export OPENBLAS_NUM_THREADS := 1
 
 dev:
 	$(RUN) scripts/check_environment.py --mode demo --port "$$PORT" --artifact "$$ARTIFACT"
@@ -70,6 +70,11 @@ test-unit:
 
 test-integration:
 	$(RUN) -m pytest -q tests/integration
+
+test-ml-contracts:
+	$(RUN) -m pytest -q tests/unit/test_fingerprints.py tests/unit/test_feature_store.py tests/unit/test_energy_density.py \
+	  tests/integration/test_feature_cache.py tests/integration/test_detector_cache.py \
+	  tests/integration/test_density_compatibility.py tests/integration/test_food101.py
 
 test-model:
 	$(RUN) -m pytest -q tests/integration/test_detector.py tests/integration/test_portion*.py
