@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import yaml
 from PIL import Image, UnidentifiedImageError
 
 from food_calorie_estimation.config import DataConfig
+from food_calorie_estimation.data.energy_density import load_energy_density_snapshot
 
 _NON_FOOD_LABELS = frozenset({"coin"})
 _BOX_COLUMNS = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
@@ -51,15 +51,8 @@ class AuditReport:
 
 
 def load_energy_density_cv(path: Path, reviewed_cv: float, approximate_cv: float) -> dict[str, float]:
-    """Return the simulated energy-density spread per class: wider for entries marked approximate."""
-
-    with path.open(encoding="utf-8") as stream:
-        classes = (yaml.safe_load(stream) or {}).get("classes", {})
-    return {
-        str(food_class): approximate_cv if entry.get("approximate") else reviewed_cv
-        for food_class, entry in classes.items()
-        if isinstance(entry, dict) and entry.get("kcal_per_100g") is not None
-    }
+    snapshot = load_energy_density_snapshot(path, reviewed_cv, approximate_cv, require_version=False)
+    return dict(snapshot.cv_by_class)
 
 
 def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
@@ -78,28 +71,7 @@ def parse_ecustfd_filename(filename: str) -> tuple[str, str, int]:
 
 
 def load_energy_density(path: Path) -> dict[str, float]:
-    """Load sourced kcal per 100 g, including approximate values, and skip missing densities."""
-
-    with path.open(encoding="utf-8") as stream:
-        data = yaml.safe_load(stream) or {}
-    classes = data.get("classes", {})
-    if not isinstance(classes, dict):
-        raise ValueError("energy-density classes must be a YAML mapping")
-
-    densities: dict[str, float] = {}
-    for food_class, entry in classes.items():
-        if not isinstance(entry, dict):
-            raise ValueError(f"energy density for {food_class!r} must be a mapping")
-        value = entry.get("kcal_per_100g")
-        if value is None:
-            continue
-        density = float(value)
-        if density < 0:
-            raise ValueError(f"energy density for {food_class!r} must not be negative")
-        if not entry.get("source"):
-            raise ValueError(f"energy density for {food_class!r} requires a source")
-        densities[str(food_class)] = density
-    return densities
+    return dict(load_energy_density_snapshot(path, 0, 0, require_version=False).kcal_per_100g)
 
 
 def load_mass_records(workbook: Path) -> dict[tuple[str, str], float]:
