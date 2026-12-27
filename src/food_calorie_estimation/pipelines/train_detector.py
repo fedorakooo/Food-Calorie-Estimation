@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,7 @@ from food_calorie_estimation.vision.detector import (
     letterbox,
 )
 from food_calorie_estimation.vision.embeddings import BackboneSpec, FrozenBackbone
+from food_calorie_estimation.vision.fingerprints import detector_fingerprint, verify_images
 
 _SPLIT_ORDER = ("test", "validation", "train")
 _CENTRE_RADIUS = 1.5
@@ -49,7 +52,11 @@ def detection_frames(data_config: DataConfig) -> pd.DataFrame:
         tables.append(pd.read_parquet(data_config.fpb.processed_path))
     rows: list[dict[str, object]] = []
     for table in tables:
+        if "image_sha256" not in table or table.image_path.isna().any():
+            raise ValueError("MLC001: missing detector image identity; run make prepare-data")
         for image_path, items in table.groupby("image_path", sort=True):
+            if items.image_sha256.nunique(dropna=False) != 1 or items.image_sha256.isna().any():
+                raise ValueError(f"MLC001: inconsistent image_sha256 for {image_path}; run make prepare-data")
             size = np.array([items.image_width.iloc[0], items.image_height.iloc[0]] * 2, dtype=float)
             boxes = items[["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]].to_numpy(dtype=float) / size
             if not np.all(np.isfinite(boxes)) or np.any(boxes[:, 2:] <= boxes[:, :2]):
@@ -59,6 +66,7 @@ def detection_frames(data_config: DataConfig) -> pd.DataFrame:
             rows.append(
                 {
                     "image_path": str(image_path),
+                    "image_sha256": items.image_sha256.iloc[0],
                     "source_dataset": str(items.source_dataset.iloc[0]),
                     "split": next((name for name in _SPLIT_ORDER if name in splits), "train"),
                     "pure_split": len(splits) == 1 and bool(items.split.notna().all()),
@@ -103,6 +111,51 @@ def _index_path(tokens_path: Path) -> Path:
     return tokens_path.with_suffix(".frames.json")
 
 
+def _publish_index(path: Path, key: dict[str, Any], fingerprints: list[str | None]) -> None:
+    temporary = path.with_suffix(".partial.json")
+    done = len(fingerprints) - fingerprints.count(None)
+    temporary.write_text(json.dumps({**key, "done": done, "fingerprints": fingerprints}), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _cached_tokens(path: Path, key: dict[str, Any]) -> tuple[np.ndarray, list[str | None]]:
+    try:
+        index = json.loads(_index_path(path).read_text(encoding="utf-8"))
+        if not isinstance(index, dict) or any(index.get(k) != v for k, v in key.items()):
+            raise ValueError("incompatible schema, backbone, input size or frame order")
+        n = len(key["frames"])
+        fingerprints = index["fingerprints"]
+        if (
+            not isinstance(fingerprints, list)
+            or len(fingerprints) != n
+            or any(
+                v is not None and (not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)) for v in fingerprints
+            )
+            or type(index["done"]) is not int
+            or index["done"] != n - fingerprints.count(None)
+        ):
+            raise ValueError("invalid checkpoint")
+        tokens = np.load(path, mmap_mode="r")
+        if (
+            not isinstance(tokens, np.memmap)
+            or tokens.ndim != 4
+            or tokens.shape[0] != n
+            or tokens.shape[1] != tokens.shape[2]
+            or min(tokens.shape) < 1
+            or list(tokens.shape) != index["shape"]
+            or tokens.dtype != np.float16
+        ):
+            raise ValueError("invalid token shape or dtype")
+        for start in range(0, n, 16):
+            block = tokens[start : start + 16]
+            valid = np.isfinite(block).all(axis=(1, 2, 3))
+            if any(not ok and fingerprints[start + i] is not None for i, ok in enumerate(valid)):
+                raise ValueError("nonfinite tokens")
+        return tokens, fingerprints
+    except (OSError, ValueError, KeyError, EOFError, OverflowError) as error:
+        raise ValueError(f"MLC005: {path}: {error}; use --rebuild-cache") from error
+
+
 def extract_detector_tokens(
     frames: pd.DataFrame,
     tokens_path: Path,
@@ -111,37 +164,72 @@ def extract_detector_tokens(
     backbone: FrozenBackbone | None = None,
     batch_size: int = 4,
     checkpoint_frames: int = 200,
+    *,
+    rebuild_cache: bool = False,
 ) -> np.ndarray:
-    """Cache patch tokens of letterboxed frames in a float16 memory map; resumable."""
+    """Resume token extraction, invalidating changed frames before writing their rows."""
 
+    if (
+        frames.empty
+        or not {"image_path", "image_sha256"}.issubset(frames.columns)
+        or frames.image_path.duplicated().any()
+    ):
+        raise ValueError("MLC001: expected unique frames with image_sha256; run make prepare-data")
+    if min(checkpoint_frames, batch_size) < 1:
+        raise ValueError("checkpoint_frames and batch_size must be positive")
     index_path = _index_path(tokens_path)
-    key = {"backbone": f"{spec.name}@{spec.revision}", "input_size": input_size, "frames": frames.image_path.tolist()}
-    done = 0
-    if index_path.is_file() and tokens_path.is_file():
-        stored = json.loads(index_path.read_text(encoding="utf-8"))
-        if {name: stored.get(name) for name in key} == key:
-            done = int(stored["done"])
-    if done == len(frames):
+    tokens_path.parent.mkdir(parents=True, exist_ok=True)
+    if rebuild_cache:
+        with TemporaryDirectory(dir=tokens_path.parent) as directory:
+            staged = Path(directory) / tokens_path.name
+            extract_detector_tokens(frames, staged, spec, input_size, backbone, batch_size, checkpoint_frames)
+            # If promotion is interrupted, a missing index prevents reusing mismatched rows.
+            index_path.unlink(missing_ok=True)
+            os.replace(staged, tokens_path)
+            os.replace(_index_path(staged), index_path)
         return np.load(tokens_path, mmap_mode="r")
+
+    verify_images(frames)
+    paths = frames.image_path.tolist()
+    key: dict[str, Any] = {
+        "schema_version": 2,
+        "backbone": f"{spec.name}@{spec.revision}",
+        "input_size": input_size,
+        "frames": paths,
+        "dtype": "float16",
+    }
+    expected = [detector_fingerprint(digest, spec, input_size) for digest in frames.image_sha256]
+    existing = index_path.exists() or tokens_path.exists()
+    fingerprints: list[str | None] = [None] * len(paths)
+    if existing:
+        cached, fingerprints = _cached_tokens(tokens_path, key)
+        if fingerprints == expected:
+            return cached
     extractor = backbone or FrozenBackbone(spec)
     grid = input_size // extractor.patch_size
-    shape = (len(frames), grid, grid, extractor.hidden_size)
-    tokens_path.parent.mkdir(parents=True, exist_ok=True)
-    tokens = np.lib.format.open_memmap(tokens_path, mode="r+" if done else "w+", dtype=np.float16, shape=shape)
-    paths = frames.image_path.tolist()
-    while done < len(paths):
-        stop = min(done + checkpoint_frames, len(paths))
-        for start in range(done, stop, batch_size):
-            batch = [
-                letterbox(load_reduced_rgb(path, input_size), input_size) for path in paths[start : start + batch_size]
-            ]
-            tokens[start : start + len(batch)] = extractor.patch_tokens(batch)
+    shape = (len(paths), grid, grid, extractor.hidden_size)
+    if existing and cached.shape != shape:
+        raise ValueError(f"MLC005: {tokens_path}: backbone shape mismatch; use --rebuild-cache")
+    key["shape"] = shape
+    pending = [i for i, fp in enumerate(expected) if fp != fingerprints[i]]
+    for i in pending:
+        fingerprints[i] = None
+    tokens = np.lib.format.open_memmap(tokens_path, mode="r+" if existing else "w+", dtype=np.float16, shape=shape)
+    _publish_index(index_path, key, fingerprints)
+    for offset in range(0, len(pending), checkpoint_frames):
+        chunk = pending[offset : offset + checkpoint_frames]
+        for start in range(0, len(chunk), batch_size):
+            rows = chunk[start : start + batch_size]
+            batch = [letterbox(load_reduced_rgb(paths[i], input_size), input_size) for i in rows]
+            values = extractor.patch_tokens(batch).astype(np.float16)
+            if values.shape != (len(rows), *shape[1:]) or not np.isfinite(values).all():
+                raise ValueError("MLC005: invalid backbone patch tokens")
+            tokens[rows] = values
         tokens.flush()
-        done = stop
-        temporary = index_path.with_suffix(".partial.json")
-        temporary.write_text(json.dumps({**key, "done": done}), encoding="utf-8")
-        os.replace(temporary, index_path)
-        print(f"detector tokens: {done}/{len(paths)} frames", flush=True)
+        for i in chunk:
+            fingerprints[i] = expected[i]
+        _publish_index(index_path, key, fingerprints)
+        print(f"detector tokens: {len(paths)-fingerprints.count(None)}/{len(paths)} frames", flush=True)
     del tokens
     return np.load(tokens_path, mmap_mode="r")
 
@@ -329,6 +417,8 @@ def train_detector(
     artifact_path: Path,
     metrics_path: Path,
     backbone: FrozenBackbone | None = None,
+    *,
+    rebuild_cache: bool = False,
 ) -> Path:
     settings = detector_settings(model_config)
     spec = backbone_spec(portion_settings(model_config).backbone)
@@ -340,7 +430,9 @@ def train_detector(
         ],
         ignore_index=True,
     )
-    tokens = extract_detector_tokens(selected, settings.tokens_path, spec, settings.input_size, backbone)
+    tokens = extract_detector_tokens(
+        selected, settings.tokens_path, spec, settings.input_size, backbone, rebuild_cache=rebuild_cache
+    )
     train_rows = np.flatnonzero(selected.split == "train")
     validation_rows = np.flatnonzero(selected.split == "validation")
     head = fit_head(tokens, selected, train_rows, settings, seed)
