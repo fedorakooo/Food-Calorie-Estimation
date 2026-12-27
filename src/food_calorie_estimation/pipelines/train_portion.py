@@ -6,10 +6,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig, PortionModelSettings
-from food_calorie_estimation.data.ingest import load_energy_density, load_energy_density_cv
+from food_calorie_estimation.data.energy_density import EnergyDensitySnapshot, load_energy_density_snapshot
 from food_calorie_estimation.pipelines.extract_features import (
     BOX_COLUMNS,
     COIN_COLUMNS,
@@ -91,17 +90,21 @@ def hyperparameters(settings: PortionModelSettings) -> Hyperparameters:
     )
 
 
-def energy_density_version(path: Path) -> str:
-    with path.open(encoding="utf-8") as stream:
-        return str((yaml.safe_load(stream) or {}).get("version", "unknown"))
+def configured_densities(data_config: DataConfig, settings: PortionModelSettings) -> EnergyDensitySnapshot:
+    return load_energy_density_snapshot(
+        data_config.energy_density_path, settings.energy_density_cv, settings.approximate_energy_density_cv
+    )
 
 
-def load_portion_dataset(data_config: DataConfig, model_config: ModelConfig) -> PortionDataset:
+def load_portion_dataset(
+    data_config: DataConfig, model_config: ModelConfig, snapshot: EnergyDensitySnapshot | None = None
+) -> PortionDataset:
     """Join processed observations with cached embeddings and derive geometry features."""
 
     settings = portion_settings(model_config)
-    observations = load_labelled_observations(data_config)
-    extra = load_recognition_observations(data_config)
+    snapshot = snapshot or configured_densities(data_config, settings)
+    observations = load_labelled_observations(data_config, snapshot)
+    extra = load_recognition_observations(data_config, snapshot)
     spec = backbone_spec(settings.backbone)
     store = load_feature_store(settings.features_path, spec)
     combined = pd.concat([observations, extra], ignore_index=True) if len(extra) else observations
@@ -303,14 +306,6 @@ def _leave_class_out_summary(dataset: PortionDataset, oof: FitDiagnostics) -> di
     return summary
 
 
-def density_cv(data_config: DataConfig, settings: PortionModelSettings) -> dict[str, float]:
-    """Simulated energy-density spread per class (reviewed entries vs proxies)."""
-
-    return load_energy_density_cv(
-        data_config.energy_density_path, settings.energy_density_cv, settings.approximate_energy_density_cv
-    )
-
-
 def fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndarray:
     mask: np.ndarray = dataset.observations.split.isin(list(settings.fit_splits)).to_numpy()
     return mask
@@ -334,20 +329,19 @@ def train_portion(
     """Fit on the configured splits with cross-fitted calibration and freeze the artifact."""
 
     settings = portion_settings(model_config)
-    dataset = load_portion_dataset(data_config, model_config)
+    snapshot = configured_densities(data_config, settings)
+    dataset = load_portion_dataset(data_config, model_config, snapshot)
     recognition_sources = sorted(set(dataset.recognition.sources.tolist())) if dataset.recognition is not None else []
     metadata: dict[str, object] = {
         "model_version": settings.version,
         "backbone": settings.backbone.model_dump(),
         "hyperparameters": settings.model_dump(mode="json", exclude={"version", "backbone", "features_path"}),
-        "energy_density_version": energy_density_version(data_config.energy_density_path),
-        "energy_density_kcal_per_100g": load_energy_density(data_config.energy_density_path),
-        "energy_density_cv_by_class": density_cv(data_config, settings),
-        "approximate_energy_density_classes": sorted(
-            label
-            for label, value in density_cv(data_config, settings).items()
-            if value != settings.energy_density_cv and label in dataset.labels
-        ),
+        "energy_density_schema_version": 1,
+        "energy_density_version": snapshot.version,
+        "energy_density_fingerprint": snapshot.fingerprint(dataset.labels),
+        "energy_density_kcal_per_100g": dict(snapshot.kcal_per_100g),
+        "energy_density_cv_by_class": dict(snapshot.cv_by_class),
+        "approximate_energy_density_classes": sorted(snapshot.approximate_classes.intersection(dataset.labels)),
         "coin_diameter_mm": COIN_DIAMETER_MM,
         "geometry_features": {"scaled": list(SCALED_FEATURES), "box": list(UNSCALED_FEATURES), "image": []},
         "fitted_splits": list(settings.fit_splits),

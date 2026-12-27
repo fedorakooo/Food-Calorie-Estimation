@@ -8,10 +8,11 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from food_calorie_estimation.data.energy_density import energy_density_from_metadata
 from food_calorie_estimation.data.ingest import read_annotation_objects
 from food_calorie_estimation.pipelines.evaluate_portion import mass_interval
 from food_calorie_estimation.portion_model import PortionModel
-from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, DensityCv, simulate_portion_calories
+from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, simulate_portion_calories
 from food_calorie_estimation.vision.detector import FoodDetector
 from food_calorie_estimation.vision.embeddings import BackboneSpec, Box, FrozenBackbone, load_rgb, square_crop
 from food_calorie_estimation.vision.geometry import scaled_geometry, unscaled_geometry
@@ -36,19 +37,6 @@ def _backbone_spec(metadata: dict[str, Any]) -> BackboneSpec:
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("portion model artifact has no valid backbone specification") from error
-
-
-def _energy_density(metadata: dict[str, Any]) -> tuple[dict[str, float], DensityCv]:
-    try:
-        densities = {str(label): float(value) for label, value in metadata["energy_density_kcal_per_100g"].items()}
-        density_cv: DensityCv = float(metadata["hyperparameters"]["energy_density_cv"])
-        if "energy_density_cv_by_class" in metadata:
-            density_cv = {str(label): float(value) for label, value in metadata["energy_density_cv_by_class"].items()}
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
-        raise ValueError("portion model artifact has no valid energy-density table") from error
-    if not densities or any(value < 0 for value in densities.values()):
-        raise ValueError("portion model artifact energy densities must not be negative")
-    return densities, density_cv
 
 
 def _summary(samples: np.ndarray, interval_level: float) -> dict[str, object]:
@@ -156,8 +144,10 @@ def predict_portion(
             raise ValueError(f"input image does not exist: {path}")
 
     model = PortionModel.load(artifact_path)
-    energy_density, density_cv = _energy_density(model.metadata)
-    approximate = set(model.metadata.get("approximate_energy_density_classes", []))
+    snapshot = energy_density_from_metadata(model.metadata)
+    energy_density = dict(snapshot.kcal_per_100g)
+    density_cv = snapshot.cv_by_class
+    approximate = snapshot.approximate_classes
     never_weighed = set(model.metadata.get("unweighed_mass_classes", []))
     extractor = backbone or FrozenBackbone(_backbone_spec(model.metadata))
     if detector is None and detector_path is not None and not annotations and not food_boxes:

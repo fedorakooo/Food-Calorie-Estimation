@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 
 from food_calorie_estimation.config import DataConfig, ExperimentConfig
+from food_calorie_estimation.data.energy_density import energy_density_from_metadata, validate_observations
 from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
-from food_calorie_estimation.pipelines.predict_portion import _backbone_spec, _energy_density, infer_items
+from food_calorie_estimation.pipelines.predict_portion import _backbone_spec, infer_items
 from food_calorie_estimation.pipelines.train_detector import detection_frames, match_detections
 from food_calorie_estimation.portion_model import PortionModel
 from food_calorie_estimation.portion_simulation import DensityCv, simulate_portion_calories
@@ -190,9 +191,9 @@ def evaluate_photo(
     """
 
     model = PortionModel.load(portion_artifact)
-    energy_density, density_cv = _energy_density(model.metadata)
-    extractor = backbone or FrozenBackbone(_backbone_spec(model.metadata))
-    detector = FoodDetector.load(detector_artifact, extractor)
+    snapshot = energy_density_from_metadata(model.metadata)
+    energy_density = dict(snapshot.kcal_per_100g)
+    density_cv = snapshot.cv_by_class
     held_out = detection_frames(data_config)
     held_out = held_out[held_out.split == "test"].reset_index(drop=True)
     if held_out.empty:
@@ -203,6 +204,10 @@ def evaluate_photo(
     tables = [pd.read_parquet(data_config.processed_path)]
     if data_config.fpb is not None:
         tables.append(pd.read_parquet(data_config.fpb.processed_path))
+    for table in tables:
+        validate_observations(table, snapshot)
+    extractor = backbone or FrozenBackbone(_backbone_spec(model.metadata))
+    detector = FoodDetector.load(detector_artifact, extractor)
     observations = {str(path): rows for path, rows in pd.concat(tables, ignore_index=True).groupby("image_path")}
 
     frame_records: list[dict[str, object]] = []
@@ -311,7 +316,8 @@ def evaluate_photo(
     metrics: dict[str, object] = {
         "model_version": model.metadata.get("model_version"),
         "detector_version": detector.metadata.get("detector_version"),
-        "energy_density_version": model.metadata.get("energy_density_version"),
+        "energy_density_version": snapshot.version,
+        "energy_density_fingerprint": snapshot.fingerprint(model.labels),
         "held_out_frames": "frames showing at least one test portion; none was used to train the detector",
         "match_iou": _MATCH_IOU,
         "n_simulations": experiment.n_simulations,

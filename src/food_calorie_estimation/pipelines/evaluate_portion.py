@@ -14,19 +14,20 @@ from food_calorie_estimation.calorie_model import (
     simulate_mixture,
 )
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig
-from food_calorie_estimation.data.ingest import load_energy_density
+from food_calorie_estimation.data.energy_density import (
+    energy_density_from_metadata,
+    validate_energy_density_compatibility,
+)
 from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
 from food_calorie_estimation.pipelines.extract_features import portion_settings
 from food_calorie_estimation.pipelines.train_portion import (
     PortionDataset,
+    configured_densities,
     fit_mask,
     fit_portion_model,
     hyperparameters,
     load_portion_dataset,
     recognition_fit_mask,
-)
-from food_calorie_estimation.pipelines.train_portion import (
-    density_cv as class_density_cv,
 )
 from food_calorie_estimation.portion_model import MODES, PortionModel, ResidualPool, group_folds, view_pairs
 from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, DensityCv, simulate_portion_calories
@@ -596,12 +597,16 @@ def evaluate_portion(
     """Evaluate the frozen portion model once on the locked test split of every source, then cross-validate."""
 
     settings = portion_settings(model_config)
-    dataset = load_portion_dataset(data_config, model_config)
     model = PortionModel.load(artifact_path)
+    snapshot = energy_density_from_metadata(model.metadata)
+    validate_energy_density_compatibility(snapshot, configured_densities(data_config, settings), model.labels)
+    if model.metadata.get("fitted_splits") != list(settings.fit_splits):
+        raise ValueError("MLD007: fitted_splits mismatch; use the training split configuration")
+    dataset = load_portion_dataset(data_config, model_config, snapshot)
     if model.labels != dataset.labels:
         raise ValueError("portion model labels do not match the processed observations")
-    energy_density = load_energy_density(data_config.energy_density_path)
-    density_cv = class_density_cv(data_config, settings)
+    energy_density = dict(snapshot.kcal_per_100g)
+    density_cv = dict(snapshot.cv_by_class)
     test = dataset.split("test")
     if not test.any():
         raise ValueError("processed observations require a non-empty test split")
@@ -629,19 +634,16 @@ def evaluate_portion(
         raise ValueError(f"the test split has no rows from the primary source {primary_source!r}")
     metrics: dict[str, object] = {
         "model_version": model.metadata.get("model_version"),
-        "energy_density_version": model.metadata.get("energy_density_version"),
+        "energy_density_version": snapshot.version,
+        "energy_density_fingerprint": snapshot.fingerprint(model.labels),
         "evaluation_split": "test",
         "fitted_splits": list(settings.fit_splits),
         "interval_level": experiment.interval_level,
         "n_simulations": experiment.n_simulations,
         "seed": experiment.seed,
-        "energy_density_cv": settings.energy_density_cv,
-        "approximate_energy_density_cv": settings.approximate_energy_density_cv,
-        "approximate_energy_density_classes": sorted(
-            label
-            for label, value in density_cv.items()
-            if label in dataset.labels and value != settings.energy_density_cv
-        ),
+        "energy_density_cv": model.metadata.get("hyperparameters", {}).get("energy_density_cv"),
+        "approximate_energy_density_cv": model.metadata.get("hyperparameters", {}).get("approximate_energy_density_cv"),
+        "approximate_energy_density_classes": sorted(snapshot.approximate_classes.intersection(dataset.labels)),
         "calorie_classes": sorted(set(dataset.labels) & set(energy_density)),
         "classes_without_energy_density": sorted(set(dataset.labels) - set(energy_density)),
         "bootstrap": "percentile cluster bootstrap over source groups, 2000 resamples, 95 % level",

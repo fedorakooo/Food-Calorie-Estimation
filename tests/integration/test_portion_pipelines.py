@@ -45,6 +45,7 @@ def test_portion_pipeline_trains_evaluates_and_predicts(tmp_path: Path) -> None:
     probabilities = pd.read_parquet(tmp_path / "probabilities.parquet")
     assert set(probabilities.class_name) == {"apple", "bread", "other_or_unknown"}
     metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert metadata["energy_density_fingerprint"] == metrics["energy_density_fingerprint"]
     test = metrics["test"]
     assert metrics["evaluation_split"] == "test"
     assert test["source_groups"] == 6
@@ -71,6 +72,7 @@ def test_predict_portion_uses_the_best_available_mode_and_is_seeded(tmp_path: Pa
     _write_dataset(tmp_path, data, model)
     artifact = tmp_path / "portion.json"
     train_portion(data, model, experiment, artifact, tmp_path / "probabilities.parquet", tmp_path / "validation.json")
+    data.energy_density_path.unlink()
     # The fake backbone emits 6 colour statistics, matching the synthetic embedding width.
     image_path = tmp_path / "meal.png"
     Image.new("RGB", (800, 600), color=(200, 40, 40)).save(image_path)
@@ -80,10 +82,15 @@ def test_predict_portion_uses_the_best_available_mode_and_is_seeded(tmp_path: Pa
 
     scaled = predict_portion(image_path, artifact, 500, 0.9, 7, [food], coin, backbone=backbone)  # type: ignore[arg-type]
     repeat = predict_portion(image_path, artifact, 500, 0.9, 7, [food], coin, backbone=backbone)  # type: ignore[arg-type]
+    legacy = json.loads(artifact.read_text())
+    for key in ("energy_density_schema_version", "energy_density_fingerprint", "energy_density_cv_by_class"):
+        del legacy[key]
+    artifact.write_text(json.dumps(legacy))
+    legacy_result = predict_portion(image_path, artifact, 500, 0.9, 7, [food], coin, backbone=backbone)  # type: ignore[arg-type]
     boxed = predict_portion(image_path, artifact, 500, 0.9, 7, [food], backbone=backbone)  # type: ignore[arg-type]
     whole = predict_portion(image_path, artifact, 500, 0.9, 7, backbone=backbone)  # type: ignore[arg-type]
 
-    assert scaled == repeat
+    assert scaled == repeat == legacy_result
     assert [scaled["mode"], boxed["mode"], whole["mode"]] == ["scaled", "box", "image"]
     item = scaled["items"][0]  # type: ignore[index]
     low, high = item["calories_kcal"]["interval"]
@@ -385,7 +392,7 @@ def test_training_rejects_stale_crop_before_writing_artifacts(tmp_path: Path) ->
     data, model, experiment = _configs(tmp_path)
     _write_dataset(tmp_path, data, model)
     observations = pd.read_parquet(data.processed_path)
-    observations.loc[0, "bbox_xmin"] += 1
+    observations.loc[0, "bbox_xmin"] = 101.0
     observations.to_parquet(data.processed_path, index=False)
     artifact = tmp_path / "portion.json"
     with pytest.raises(ValueError, match="MLC004"):

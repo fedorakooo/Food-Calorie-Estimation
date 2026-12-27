@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from food_calorie_estimation.config import BackboneSettings, DataConfig, ModelConfig, PortionModelSettings
+from food_calorie_estimation.data.energy_density import EnergyDensitySnapshot, validate_observations
 from food_calorie_estimation.vision.embeddings import BackboneSpec, Box, FrozenBackbone
 from food_calorie_estimation.vision.fingerprints import crop_fingerprint, image_fingerprint, verify_images
 
@@ -85,7 +86,7 @@ def portion_settings(model_config: ModelConfig) -> PortionModelSettings:
     return model_config.portion_model
 
 
-def load_labelled_observations(data_config: DataConfig) -> pd.DataFrame:
+def load_labelled_observations(data_config: DataConfig, snapshot: EnergyDensitySnapshot | None = None) -> pd.DataFrame:
     """Return every row with a box and a measured mass from all configured sources."""
 
     frames = [pd.read_parquet(data_config.processed_path)]
@@ -95,6 +96,8 @@ def load_labelled_observations(data_config: DataConfig) -> pd.DataFrame:
         frames.append(pd.read_parquet(data_config.fpb.processed_path))
     for frame in frames:
         _require_digest(frame)
+        if snapshot is not None:
+            validate_observations(frame, snapshot)
     labelled = [frame.loc[frame.has_portion_label, OBSERVATION_COLUMNS] for frame in frames]
     observations = pd.concat(labelled, ignore_index=True)
     if observations.empty:
@@ -119,7 +122,9 @@ RECOGNITION_COLUMNS = [
 ]
 
 
-def load_recognition_observations(data_config: DataConfig) -> pd.DataFrame:
+def load_recognition_observations(
+    data_config: DataConfig, snapshot: EnergyDensitySnapshot | None = None
+) -> pd.DataFrame:
     """Return food items with a class and a box but no measured mass (classifier-only rows).
 
     Only rows that `prepare-data` gave a `recognition_split` are returned; items from frames
@@ -138,6 +143,8 @@ def load_recognition_observations(data_config: DataConfig) -> pd.DataFrame:
         if not path.is_file():
             continue
         frame = pd.read_parquet(path)
+        if snapshot is not None and data_config.food101 is not None and path == data_config.food101.processed_path:
+            validate_observations(frame, snapshot)
         if "recognition_split" not in frame.columns:
             continue
         _require_digest(frame)

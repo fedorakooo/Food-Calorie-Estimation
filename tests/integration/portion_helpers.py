@@ -132,8 +132,10 @@ def _write_features(model: ModelConfig, observations: pd.DataFrame, embeddings: 
     assert model.portion_model is not None
     spec = backbone_spec(model.portion_model.backbone)
     crops = [
-        crop_fingerprint(row.image_sha256, (row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax), spec)
-        for row in observations.itertuples()
+        crop_fingerprint(digest, (x0, y0, x1, y1), spec)
+        for digest, x0, y0, x1, y1 in observations[
+            ["image_sha256", "bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]
+        ].itertuples(index=False, name=None)
     ]
     np.savez_compressed(
         model.portion_model.features_path,
