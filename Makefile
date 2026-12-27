@@ -87,7 +87,10 @@ check: doctor lint format-check conventions architecture typecheck test
 prepare-data:
 	$(CLI) prepare-data --config configs/data.yaml
 
-extract-features evaluate-photo evaluate-portion:
+extract-features:
+	$(CLI) $@ $(if $(filter 1,$(REBUILD)),--rebuild-cache)
+
+evaluate-photo evaluate-portion:
 	$(CLI) $@
 
 train-portion:
@@ -96,7 +99,7 @@ train-portion:
 
 train-detector:
 	$(RUN) scripts/check_environment.py --mode training --model detector
-	$(CLI) fit-detector
+	$(CLI) fit-detector $(if $(filter 1,$(REBUILD)),--rebuild-cache)
 
 inference:
 	@$(RUN) scripts/check_environment.py --mode inference --image "$$IMAGE" --artifact "$$ARTIFACT"

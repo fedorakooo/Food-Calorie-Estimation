@@ -48,3 +48,10 @@ def test_validate_requires_kind() -> None:
     result = _run_cli("validate-config", "configs/data.yaml")
     assert result.returncode == 2
     assert "--kind" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["extract-features", "fit-detector", "evaluate-portion", "fit-portion"])
+def test_cache_rebuild_is_only_available_to_cache_writers(command: str) -> None:
+    result = _run_cli(command, "--help")
+    assert result.returncode == 0, result.stderr
+    assert ("--rebuild-cache" in result.stdout) == (command in {"extract-features", "fit-detector"})

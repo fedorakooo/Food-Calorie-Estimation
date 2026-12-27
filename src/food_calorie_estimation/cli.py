@@ -60,6 +60,10 @@ def _add_portion_commands(subparsers: "argparse._SubParsersAction[argparse.Argum
     detector.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
     detector.add_argument("--artifact", type=Path, default=_DETECTOR_ARTIFACT)
     detector.add_argument("--metrics", type=Path, default=Path("artifacts/runs/detector-validation.json"))
+    for writer in (features, detector):
+        writer.add_argument(
+            "--rebuild-cache", action="store_true", help="replace the cache after successful extraction"
+        )
     photo = subparsers.add_parser("evaluate-photo", help="evaluate detector + portion model on held-out frames")
     photo.add_argument("--data", type=Path, default=Path("configs/data.yaml"))
     photo.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
@@ -117,11 +121,14 @@ def _run_portion_command(args: argparse.Namespace) -> bool:
         return True
     model_config = load_yaml_config(args.model, ModelConfig)
     if args.command == "extract-features":
-        print(f"Feature store: {extract_features(data_config, model_config, args.batch_size)}")
+        path = extract_features(data_config, model_config, args.batch_size, rebuild_cache=args.rebuild_cache)
+        print(f"Feature store: {path}")
         return True
     experiment = load_yaml_config(args.experiment, ExperimentConfig)
     if args.command == "fit-detector":
-        train_detector(data_config, model_config, experiment.seed, args.artifact, args.metrics)
+        train_detector(
+            data_config, model_config, experiment.seed, args.artifact, args.metrics, rebuild_cache=args.rebuild_cache
+        )
         print(f"Detector: {args.artifact} (+ {args.artifact.with_suffix('.npz').name})")
         print(f"Validation metrics: {args.metrics}")
         return True
