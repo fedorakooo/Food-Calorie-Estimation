@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,7 +16,16 @@ from food_calorie_estimation.pipelines.train_portion import train_portion
 from food_calorie_estimation.portion_model import PortionModel
 from food_calorie_estimation.vision.embeddings import BackboneSpec
 
-from .portion_helpers import _DENSITY, _EMBEDDING_SIZE, _REVISION, _configs, _FakeBackbone, _write_dataset
+from .portion_helpers import (
+    _DENSITY,
+    _EMBEDDING_SIZE,
+    _REVISION,
+    _configs,
+    _FakeBackbone,
+    _synthetic_hash,
+    _write_dataset,
+    _write_features,
+)
 
 
 def test_portion_pipeline_trains_evaluates_and_predicts(tmp_path: Path) -> None:
@@ -142,17 +152,15 @@ def _add_coinless_source(tmp_path: Path, data: DataConfig, model: ModelConfig) -
                 )
                 embeddings.append(rng.normal(4.0 * (class_index + 2), 1.0, size=_EMBEDDING_SIZE))
     extra = pd.DataFrame(rows)
+    extra["image_sha256"] = extra.image_path.map(_synthetic_hash)
     fpb = FpbSourceConfig(raw_root=tmp_path, revision=_REVISION, processed_path=tmp_path / "fpb.parquet")
+    extra["calories_per_100g"] = np.nan
     extra.to_parquet(fpb.processed_path, index=False)
     assert model.portion_model is not None
     with np.load(model.portion_model.features_path) as stored:
-        arrays = {name: stored[name] for name in stored.files}
+        original = stored["crop_embeddings"]
     new = np.array(embeddings, dtype=np.float32)
-    arrays["sample_ids"] = np.concatenate([arrays["sample_ids"], extra.sample_id.to_numpy().astype(str)])
-    arrays["crop_embeddings"] = np.concatenate([arrays["crop_embeddings"], new])
-    arrays["image_paths"] = np.concatenate([arrays["image_paths"], extra.image_path.to_numpy().astype(str)])
-    arrays["image_embeddings"] = np.concatenate([arrays["image_embeddings"], new + 0.1])
-    np.savez_compressed(model.portion_model.features_path, **arrays)
+    _write_features(model, pd.concat([pd.read_parquet(data.processed_path), extra]), np.concatenate([original, new]))
     return data.model_copy(update={"fpb": fpb})
 
 
@@ -223,6 +231,7 @@ def test_extract_features_resumes_and_skips_whole_frames_of_multi_item_images(
                 {
                     "sample_id": f"{name}:food-{index}",
                     "image_path": str(tmp_path / f"{name}.png"),
+                    "image_sha256": hashlib.sha256((tmp_path / f"{name}.png").read_bytes()).hexdigest(),
                     "source_dataset": "test",
                     "food_class": "apple",
                     "portion_mass_g": 100.0,
@@ -304,6 +313,7 @@ def _add_classifier_only_source(tmp_path: Path, data: DataConfig, model: ModelCo
         for index, split in enumerate(splits)
     ]
     extra = pd.DataFrame(rows)
+    extra["image_sha256"] = extra.image_path.map(_synthetic_hash)
     food101 = Food101SourceConfig(
         raw_root=tmp_path,
         revision=_REVISION,
@@ -314,17 +324,16 @@ def _add_classifier_only_source(tmp_path: Path, data: DataConfig, model: ModelCo
         max_train_images_per_class=10,
         max_test_images_per_class=5,
     )
+    extra["calories_per_100g"] = extra.food_class.map({**_DENSITY, "sushi": 150.0})
+    extra["is_eligible"] = False
+    extra["calories_kcal"] = extra["portion_mass_g"] = np.nan
     extra.to_parquet(food101.processed_path, index=False)
     centres = extra.food_class.map({"sushi": -8.0, "apple": 0.0}).to_numpy()
     new = (centres[:, None] + rng.normal(0, 1.0, size=(len(extra), _EMBEDDING_SIZE))).astype(np.float32)
     assert model.portion_model is not None
     with np.load(model.portion_model.features_path) as stored:
-        arrays = {name: stored[name] for name in stored.files}
-    arrays["sample_ids"] = np.concatenate([arrays["sample_ids"], extra.sample_id.to_numpy().astype(str)])
-    arrays["crop_embeddings"] = np.concatenate([arrays["crop_embeddings"], new])
-    arrays["image_paths"] = np.concatenate([arrays["image_paths"], extra.image_path.to_numpy().astype(str)])
-    arrays["image_embeddings"] = np.concatenate([arrays["image_embeddings"], new + 0.1])
-    np.savez_compressed(model.portion_model.features_path, **arrays)
+        original = stored["crop_embeddings"]
+    _write_features(model, pd.concat([pd.read_parquet(data.processed_path), extra]), np.concatenate([original, new]))
     with data.energy_density_path.open("a", encoding="utf-8") as stream:
         stream.write("  sushi:\n    kcal_per_100g: 150\n    source: test\n    approximate: true\n")
     portion = model.portion_model.model_copy(update={"unweighed_class_mass_source": data.dataset_name})
@@ -370,3 +379,17 @@ def test_classifier_only_rows_widen_the_vocabulary_and_are_weighed_from_the_phot
     assert np.isfinite(mass) and mass > 0
     low, high = item["calories_kcal"]["interval"]
     assert low < item["calories_kcal"]["median"] < high
+
+
+def test_training_rejects_stale_crop_before_writing_artifacts(tmp_path: Path) -> None:
+    data, model, experiment = _configs(tmp_path)
+    _write_dataset(tmp_path, data, model)
+    observations = pd.read_parquet(data.processed_path)
+    observations.loc[0, "bbox_xmin"] += 1
+    observations.to_parquet(data.processed_path, index=False)
+    artifact = tmp_path / "portion.json"
+    with pytest.raises(ValueError, match="MLC004"):
+        train_portion(
+            data, model, experiment, artifact, tmp_path / "probabilities.parquet", tmp_path / "validation.json"
+        )
+    assert not artifact.exists()

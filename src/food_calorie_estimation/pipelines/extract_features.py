@@ -1,21 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
 
 from food_calorie_estimation.config import BackboneSettings, DataConfig, ModelConfig, PortionModelSettings
-from food_calorie_estimation.vision.embeddings import BackboneSpec, FrozenBackbone
+from food_calorie_estimation.vision.embeddings import BackboneSpec, Box, FrozenBackbone
+from food_calorie_estimation.vision.fingerprints import crop_fingerprint, image_fingerprint, verify_images
 
 BOX_COLUMNS = ["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]
 COIN_COLUMNS = ["coin_xmin", "coin_ymin", "coin_xmax", "coin_ymax"]
 OBSERVATION_COLUMNS = [
     "sample_id",
     "image_path",
+    "image_sha256",
     "source_dataset",
     "food_class",
     "calories_kcal",
@@ -39,6 +42,18 @@ class FeatureStore:
     crop_embeddings: np.ndarray
     image_paths: np.ndarray
     image_embeddings: np.ndarray
+
+    crop_fingerprints: np.ndarray
+    image_fingerprints: np.ndarray
+
+    def validate(self, observations: pd.DataFrame, spec: BackboneSpec) -> None:
+        crops, frames = _pending(observations, spec, self)
+        if crops or frames:
+            first = (crops or frames)[0]
+            raise ValueError(
+                f"MLC004: missing or stale features for {first.key}: {len(crops)} crops, "
+                f"{len(frames)} frames; re-run extract-features"
+            )
 
     def crops_for(self, sample_ids: pd.Series) -> np.ndarray:
         return _aligned(self.sample_ids, self.crop_embeddings, sample_ids, "sample_id")
@@ -78,6 +93,8 @@ def load_labelled_observations(data_config: DataConfig) -> pd.DataFrame:
         if not data_config.fpb.processed_path.is_file():
             raise ValueError(f"{data_config.fpb.processed_path} does not exist; run prepare-data first")
         frames.append(pd.read_parquet(data_config.fpb.processed_path))
+    for frame in frames:
+        _require_digest(frame)
     labelled = [frame.loc[frame.has_portion_label, OBSERVATION_COLUMNS] for frame in frames]
     observations = pd.concat(labelled, ignore_index=True)
     if observations.empty:
@@ -90,6 +107,7 @@ def load_labelled_observations(data_config: DataConfig) -> pd.DataFrame:
 RECOGNITION_COLUMNS = [
     "sample_id",
     "image_path",
+    "image_sha256",
     "source_dataset",
     "food_class",
     "recognition_split",
@@ -122,6 +140,7 @@ def load_recognition_observations(data_config: DataConfig) -> pd.DataFrame:
         frame = pd.read_parquet(path)
         if "recognition_split" not in frame.columns:
             continue
+        _require_digest(frame)
         chosen = frame.recognition_split.notna() & ~frame.has_portion_label.astype(bool)
         chosen &= frame[BOX_COLUMNS].notna().all(axis=1)
         frames.append(frame.loc[chosen, RECOGNITION_COLUMNS])
@@ -133,85 +152,183 @@ def load_recognition_observations(data_config: DataConfig) -> pd.DataFrame:
     return observations
 
 
+_SCHEMA_VERSION = 2
+
+
+def _require_digest(frame: pd.DataFrame) -> None:
+    if "image_sha256" not in frame.columns:
+        raise ValueError("MLC001: processed observations lack image_sha256; re-run prepare-data")
+
+
 def _spec_key(spec: BackboneSpec) -> str:
-    return f"{spec.name}@{spec.revision}:{spec.input_size}:{spec.crop_margin}"
+    # The margin only affects crop fingerprints. Whole frames can be reused across margins.
+    return f"{spec.name}@{spec.revision}:{spec.input_size}"
+
+
+def _validate_rows(keys: np.ndarray, fingerprints: np.ndarray, values: np.ndarray, name: str) -> None:
+    if keys.ndim != 1 or keys.dtype.kind != "U" or not all(keys) or len(set(keys)) != len(keys):
+        raise ValueError(f"invalid or duplicate {name} keys")
+    if (
+        fingerprints.shape != keys.shape
+        or fingerprints.dtype.kind != "U"
+        or not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in fingerprints)
+    ):
+        raise ValueError(f"invalid {name} fingerprints")
+    if (
+        values.ndim != 2
+        or values.shape[0] != len(keys)
+        or values.shape[1] == 0
+        or values.dtype != np.float32
+        or not np.isfinite(values).all()
+    ):
+        raise ValueError(f"invalid {name} embeddings")
 
 
 def load_feature_store(path: Path, spec: BackboneSpec) -> FeatureStore:
-    """Load cached embeddings and refuse a cache produced by a different backbone or crop."""
-
     if not path.is_file():
         raise ValueError(f"feature store does not exist: {path}; run extract-features first")
-    with np.load(path, allow_pickle=False) as stored:
-        if str(stored["backbone"]) != _spec_key(spec):
-            raise ValueError(f"feature store {path} was built with {stored['backbone']}, expected {_spec_key(spec)}")
-        return FeatureStore(
-            stored["sample_ids"], stored["crop_embeddings"], stored["image_paths"], stored["image_embeddings"]
-        )
+    try:
+        stored = np.load(path, allow_pickle=False)
+        if not isinstance(stored, np.lib.npyio.NpzFile):
+            raise ValueError("expected NPZ")
+        with stored:
+            if "schema_version" not in stored:
+                raise ValueError("missing schema version")
+            version = stored["schema_version"]
+            if version.ndim != 0 or version.dtype.kind not in "iu" or version.item() != _SCHEMA_VERSION:
+                raise ValueError("unsupported schema version")
+            backbone = stored["backbone"]
+            if backbone.ndim != 0 or str(backbone) != _spec_key(spec):
+                raise ValueError(f"was built with {backbone}, expected {_spec_key(spec)}")
+            store = FeatureStore(
+                stored["sample_ids"],
+                stored["crop_embeddings"],
+                stored["image_paths"],
+                stored["image_embeddings"],
+                stored["crop_fingerprints"],
+                stored["image_fingerprints"],
+            )
+        _validate_rows(store.sample_ids, store.crop_fingerprints, store.crop_embeddings, "crop")
+        _validate_rows(store.image_paths, store.image_fingerprints, store.image_embeddings, "image")
+        if store.crop_embeddings.shape[1] != store.image_embeddings.shape[1]:
+            raise ValueError("embedding widths differ")
+        return store
+    except (KeyError, ValueError, OSError, EOFError, BadZipFile) as exc:
+        raise ValueError(f"MLC003: feature store {path}: {exc}; run extract-features --rebuild-cache") from exc
 
 
 def _save(path: Path, spec: BackboneSpec, store: FeatureStore) -> None:
-    temporary = path.with_name(f"{path.stem}.partial.npz")
-    np.savez_compressed(
-        temporary,
-        backbone=np.array(_spec_key(spec)),
-        sample_ids=store.sample_ids.astype(str),
-        crop_embeddings=store.crop_embeddings,
-        image_paths=store.image_paths.astype(str),
-        image_embeddings=store.image_embeddings,
-    )
-    temporary.replace(path)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        with temporary.open("wb") as stream:
+            np.savez_compressed(
+                stream,
+                schema_version=np.array(_SCHEMA_VERSION),
+                backbone=np.array(_spec_key(spec)),
+                sample_ids=store.sample_ids,
+                crop_embeddings=store.crop_embeddings,
+                image_paths=store.image_paths,
+                image_embeddings=store.image_embeddings,
+                crop_fingerprints=store.crop_fingerprints,
+                image_fingerprints=store.image_fingerprints,
+            )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def _chunks(items: Sequence[Any], size: int) -> list[Sequence[Any]]:
-    return [items[start : start + size] for start in range(0, len(items), size)]
+@dataclass(frozen=True)
+class _Request:
+    path: str
+    box: Box | None
+    key: str
+    fingerprint: str
+
+
+def _pending(
+    frame: pd.DataFrame, spec: BackboneSpec, store: FeatureStore | None
+) -> tuple[list[_Request], list[_Request]]:
+    if frame.sample_id.astype(str).duplicated().any():
+        raise ValueError("MLC002: sample ids must be unique across labelled and classifier-only observations")
+    if frame.groupby("image_path").image_sha256.nunique(dropna=False).gt(1).any():
+        raise ValueError("MLC001: inconsistent image_sha256 for image_path; re-run prepare-data")
+    known_crops = {} if store is None else dict(zip(store.sample_ids, store.crop_fingerprints, strict=True))
+    known_images = {} if store is None else dict(zip(store.image_paths, store.image_fingerprints, strict=True))
+    crops = []
+    frames = {}
+    columns = ["sample_id", "image_path", "image_sha256", "n_food_objects", *BOX_COLUMNS]
+    for sample, image, digest, count, x0, y0, x1, y1 in frame[columns].itertuples(index=False, name=None):
+        image, sample = str(image), str(sample)
+        box = (float(x0), float(y0), float(x1), float(y1))
+        fingerprint = crop_fingerprint(digest, box, spec)
+        if known_crops.get(sample) != fingerprint:
+            crops.append(_Request(image, box, sample, fingerprint))
+        if count == 1:
+            fingerprint = image_fingerprint(digest, spec)
+            if known_images.get(image) != fingerprint:
+                frames[image] = _Request(image, None, image, fingerprint)
+    crops.sort(key=lambda item: (item.path, item.box, item.key))
+    return crops, [frames[key] for key in sorted(frames)]
+
+
+def _update(store: FeatureStore, chunk: list[_Request], values: np.ndarray, width: int) -> FeatureStore:
+    if values.shape != (len(chunk), width) or values.dtype != np.float32 or not np.isfinite(values).all():
+        raise ValueError("MLC003: invalid backbone embeddings")
+    is_crop = chunk[0].box is not None
+    if is_crop:
+        keys, fp, embeddings = store.sample_ids, store.crop_fingerprints, store.crop_embeddings
+    else:
+        keys, fp, embeddings = store.image_paths, store.image_fingerprints, store.image_embeddings
+    new_keys = np.array([item.key for item in chunk])
+    keep = ~np.isin(keys, new_keys)
+    keys = np.concatenate([keys[keep], new_keys])
+    fp = np.concatenate([fp[keep], np.array([item.fingerprint for item in chunk])])
+    embeddings = np.concatenate([embeddings[keep], values])
+    if is_crop:
+        return FeatureStore(keys, embeddings, store.image_paths, store.image_embeddings, fp, store.image_fingerprints)
+    return FeatureStore(store.sample_ids, store.crop_embeddings, keys, embeddings, store.crop_fingerprints, fp)
 
 
 def extract_features(
-    data_config: DataConfig, model_config: ModelConfig, batch_size: int = 32, checkpoint_rows: int = 2_000
+    data_config: DataConfig,
+    model_config: ModelConfig,
+    batch_size: int = 32,
+    checkpoint_rows: int = 2_000,
+    *,
+    rebuild_cache: bool = False,
 ) -> Path:
-    """Embed every labelled or classifier-only food crop, and every single-item frame, once with the backbone.
-
-    Embeddings already in the feature store are kept, and the store is rewritten after
-    every `checkpoint_rows` new embeddings, so an interrupted run resumes where it stopped.
-    """
-
+    if batch_size <= 0 or checkpoint_rows <= 0:
+        raise ValueError("batch_size and checkpoint_rows must be positive")
     settings = portion_settings(model_config)
     spec = backbone_spec(settings.backbone)
-    columns = ["sample_id", "image_path", "n_food_objects", *BOX_COLUMNS]
-    labelled = pd.concat(
-        [load_labelled_observations(data_config)[columns], load_recognition_observations(data_config)[columns]],
-        ignore_index=True,
-    )
+    columns = ["sample_id", "image_path", "image_sha256", "n_food_objects", *BOX_COLUMNS]
+    labelled = load_labelled_observations(data_config)[columns]
+    extra = load_recognition_observations(data_config)[columns]
+    if not extra.empty:
+        labelled = pd.concat([labelled, extra], ignore_index=True)
     path = settings.features_path
-    store = FeatureStore(np.zeros(0, dtype=str), np.zeros((0, 0), np.float32), np.zeros(0, dtype=str), np.zeros((0, 0)))
-    if path.is_file():
-        store = load_feature_store(path, spec)
-    known_crops, known_images = set(store.sample_ids.tolist()), set(store.image_paths.tolist())
-    boxes = labelled[BOX_COLUMNS].to_numpy(dtype=float)
-    crops = sorted(
-        (str(image), (box[0], box[1], box[2], box[3]), str(sample))
-        for image, box, sample in zip(labelled.image_path, boxes, labelled.sample_id, strict=True)
-        if str(sample) not in known_crops
-    )
-    # A whole frame cannot tell two foods apart, so only single-item frames feed the image mode.
-    single_item = sorted(set(labelled.loc[labelled.n_food_objects.eq(1), "image_path"].astype(str)))
-    frames = [(image, None, image) for image in single_item if image not in known_images]
+    store = load_feature_store(path, spec) if path.is_file() and not rebuild_cache else None
+    verify_images(labelled)
+    crops, frames = _pending(labelled, spec, store)
     if not crops and not frames:
         return path
     backbone = FrozenBackbone(spec)
-    path.parent.mkdir(parents=True, exist_ok=True)
     width = backbone.embedding_size
-    crop_ids, crop_values = store.sample_ids, store.crop_embeddings.reshape(-1, width)
-    image_ids, image_values = store.image_paths, store.image_embeddings.reshape(-1, width)
-    for chunk in _chunks(crops, checkpoint_rows):
-        new = backbone.embed_crops([(image, box) for image, box, _ in chunk], batch_size)
-        crop_ids = np.concatenate([crop_ids, np.array([key for *_, key in chunk])])
-        crop_values = np.concatenate([crop_values, new])
-        _save(path, spec, FeatureStore(crop_ids, crop_values, image_ids, image_values))
-    for chunk in _chunks(frames, checkpoint_rows):
-        new = backbone.embed_crops([(image, box) for image, box, _ in chunk], batch_size)
-        image_ids = np.concatenate([image_ids, np.array([key for *_, key in chunk])])
-        image_values = np.concatenate([image_values, new])
-        _save(path, spec, FeatureStore(crop_ids, crop_values, image_ids, image_values))
+    if store is None:
+        empty = np.empty(0, dtype=str)
+        values = np.empty((0, width), np.float32)
+        store = FeatureStore(empty, values, empty, values, empty, empty)
+    elif store.crop_embeddings.shape[1] != width:
+        raise ValueError(f"MLC003: feature store {path} has incompatible width; run extract-features --rebuild-cache")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for requests in (crops, frames):
+        for start in range(0, len(requests), checkpoint_rows):
+            chunk = requests[start : start + checkpoint_rows]
+            new = backbone.embed_crops([(item.path, item.box) for item in chunk], batch_size)
+            store = _update(store, chunk, new, width)
+            if not rebuild_cache:
+                _save(path, spec, store)
+    if rebuild_cache:
+        _save(path, spec, store)
     return path

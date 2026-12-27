@@ -101,14 +101,17 @@ def load_portion_dataset(data_config: DataConfig, model_config: ModelConfig) -> 
 
     settings = portion_settings(model_config)
     observations = load_labelled_observations(data_config)
-    store = load_feature_store(settings.features_path, backbone_spec(settings.backbone))
+    extra = load_recognition_observations(data_config)
+    spec = backbone_spec(settings.backbone)
+    store = load_feature_store(settings.features_path, spec)
+    combined = pd.concat([observations, extra], ignore_index=True) if len(extra) else observations
+    store.validate(combined, spec)
     crops = store.crops_for(observations.sample_id)
     food_boxes = observations[BOX_COLUMNS].to_numpy(dtype=float)
     scaled = scaled_geometry(food_boxes, observations[COIN_COLUMNS].to_numpy(dtype=float))
     has_scale = np.isfinite(scaled).all(axis=1)
     # A whole frame cannot tell two foods apart, so the image mode covers single-item frames only.
     single_item = observations.n_food_objects.eq(1).to_numpy()
-    extra = load_recognition_observations(data_config)
     labels = tuple(sorted(set(observations.food_class) | set(extra.food_class)))
     label_index = {label: index for index, label in enumerate(labels)}
     recognition: RecognitionRows | None = None

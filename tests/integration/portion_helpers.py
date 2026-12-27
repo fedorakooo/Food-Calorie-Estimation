@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +8,7 @@ from PIL import Image
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig
 from food_calorie_estimation.pipelines.extract_features import backbone_spec
 from food_calorie_estimation.vision.embeddings import BackboneSpec
+from food_calorie_estimation.vision.fingerprints import crop_fingerprint, image_fingerprint
 
 _REVISION = "0" * 40
 _DENSITY = {"apple": 50.0, "bread": 250.0}
@@ -96,6 +98,7 @@ def _write_dataset(tmp_path: Path, data: DataConfig, model: ModelConfig) -> None
                         "source_dataset": "test",
                         "food_class": food_class,
                         "portion_mass_g": mass,
+                        "calories_per_100g": _DENSITY[food_class],
                         "calories_kcal": mass * _DENSITY[food_class] / 100,
                         "split": split,
                         "group_id": f"{food_class}{group_index:03d}",
@@ -116,14 +119,30 @@ def _write_dataset(tmp_path: Path, data: DataConfig, model: ModelConfig) -> None
                 )
                 embeddings.append(rng.normal(4.0 * class_index, 1.0, size=_EMBEDDING_SIZE))
     observations = pd.DataFrame(rows)
+    observations["image_sha256"] = observations.image_path.map(_synthetic_hash)
     observations.to_parquet(data.processed_path, index=False)
+    _write_features(model, observations, np.array(embeddings, dtype=np.float32))
+
+
+def _synthetic_hash(path: str) -> str:
+    return hashlib.sha256(path.encode()).hexdigest()
+
+
+def _write_features(model: ModelConfig, observations: pd.DataFrame, embeddings: np.ndarray) -> None:
     assert model.portion_model is not None
     spec = backbone_spec(model.portion_model.backbone)
+    crops = [
+        crop_fingerprint(row.image_sha256, (row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax), spec)
+        for row in observations.itertuples()
+    ]
     np.savez_compressed(
         model.portion_model.features_path,
-        backbone=np.array(f"{spec.name}@{spec.revision}:{spec.input_size}:{spec.crop_margin}"),
+        schema_version=2,
+        backbone=np.array(f"{spec.name}@{spec.revision}:{spec.input_size}"),
         sample_ids=observations.sample_id.to_numpy().astype(str),
-        crop_embeddings=np.array(embeddings, dtype=np.float32),
+        crop_fingerprints=np.array(crops),
+        crop_embeddings=embeddings,
         image_paths=observations.image_path.to_numpy().astype(str),
-        image_embeddings=np.array(embeddings, dtype=np.float32) + 0.1,
+        image_fingerprints=np.array([image_fingerprint(digest, spec) for digest in observations.image_sha256]),
+        image_embeddings=embeddings + 0.1,
     )

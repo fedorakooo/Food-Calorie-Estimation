@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from food_calorie_estimation.pipelines.train_detector import detection_frames, s
 from food_calorie_estimation.pipelines.train_portion import train_portion
 from food_calorie_estimation.vision.detector import FoodDetector, box_iou
 
-from .portion_helpers import _configs, _FakeBackbone, _write_dataset
+from .portion_helpers import _configs, _FakeBackbone, _write_dataset, _write_features
 
 _COLOURS = {"apple": (200, 40, 40), "bread": (190, 150, 60)}
 _PATCH = 7
@@ -53,18 +54,20 @@ def _write_images(tmp_path: Path, data: DataConfig, model: ModelConfig) -> None:
 
     observations = pd.read_parquet(data.processed_path)
     observations["image_path"] = [str(tmp_path / name) for name in observations.image_path]
-    observations.to_parquet(data.processed_path, index=False)
-    assert model.portion_model is not None
-    with np.load(model.portion_model.features_path) as stored:
-        arrays = {name: stored[name] for name in stored.files}
-    arrays["image_paths"] = observations.image_path.to_numpy().astype(str)
-    np.savez_compressed(model.portion_model.features_path, **arrays)
     for row in observations.itertuples():
         image = Image.new("RGB", (int(row.image_width), int(row.image_height)), (120, 120, 120))
         draw = ImageDraw.Draw(image)
         draw.rectangle((row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax), fill=_COLOURS[row.food_class])
         draw.rectangle((row.coin_xmin, row.coin_ymin, row.coin_xmax, row.coin_ymax), fill=(40, 40, 220))
         image.save(row.image_path, format="PNG")
+    observations["image_sha256"] = observations.image_path.map(
+        lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    )
+    observations.to_parquet(data.processed_path, index=False)
+    assert model.portion_model is not None
+    with np.load(model.portion_model.features_path) as stored:
+        embeddings = stored["crop_embeddings"]
+    _write_features(model, observations, embeddings)
 
 
 def test_detection_frames_keep_test_portions_out_of_training(tmp_path: Path) -> None:
@@ -74,6 +77,7 @@ def test_detection_frames_keep_test_portions_out_of_training(tmp_path: Path) -> 
     # Put a test item and a train item on one frame: the frame must become a test frame.
     shared = observations[observations.split == "train"].iloc[[0]].copy()
     shared["image_path"] = observations[observations.split == "test"].image_path.iloc[0]
+    shared["image_sha256"] = observations[observations.split == "test"].image_sha256.iloc[0]
     shared["sample_id"] = "extra:food-1"
     pd.concat([observations, shared]).to_parquet(data.processed_path, index=False)
 
