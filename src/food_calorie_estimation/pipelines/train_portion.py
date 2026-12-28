@@ -9,6 +9,7 @@ import pandas as pd
 
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig, PortionModelSettings
 from food_calorie_estimation.data.energy_density import EnergyDensitySnapshot, load_energy_density_snapshot
+from food_calorie_estimation.data.isolation import SplitPlan, split_plan
 from food_calorie_estimation.pipelines.extract_features import (
     BOX_COLUMNS,
     COIN_COLUMNS,
@@ -26,6 +27,7 @@ from food_calorie_estimation.portion_model import (
     Hyperparameters,
     PortionModel,
     fit_mode,
+    group_folds,
 )
 from food_calorie_estimation.vision.calibration import classification_metrics
 from food_calorie_estimation.vision.classifier import softmax
@@ -156,16 +158,16 @@ def load_portion_dataset(
     )
 
 
-def class_domains(dataset: PortionDataset, unweighed_source: str | None = None) -> np.ndarray:
+def class_domains(dataset: PortionDataset, fit: np.ndarray, unweighed_source: str | None = None) -> np.ndarray:
     """Index of the data source that contributes most weighed rows to each class.
 
     A class without any weighed row is weighed by the regressor of `unweighed_source`;
     without one such classes get -1, which fitting rejects.
     """
 
-    names = sorted(set(dataset.sources.tolist()))
+    names = sorted(set(dataset.sources[fit].tolist()))
     counts = np.zeros((len(dataset.labels), len(names)), dtype=int)
-    np.add.at(counts, (dataset.targets, np.searchsorted(names, dataset.sources)), 1)
+    np.add.at(counts, (dataset.targets[fit], np.searchsorted(names, dataset.sources[fit])), 1)
     fallback = -1
     if unweighed_source is not None:
         if unweighed_source not in names:
@@ -175,10 +177,10 @@ def class_domains(dataset: PortionDataset, unweighed_source: str | None = None) 
     return domains
 
 
-def unweighed_classes(dataset: PortionDataset) -> list[str]:
-    """Classes known from photos only: no weighed portion of them exists in any split."""
+def unweighed_classes(dataset: PortionDataset, fit: np.ndarray) -> list[str]:
+    """Classes known from photos only: no weighed portion is fitted."""
 
-    weighed = np.bincount(dataset.targets, minlength=len(dataset.labels)) > 0
+    weighed = np.bincount(dataset.targets[fit], minlength=len(dataset.labels)) > 0
     return [label for label, flag in zip(dataset.labels, weighed, strict=True) if not flag]
 
 
@@ -191,7 +193,12 @@ def classifier_rows(dataset: PortionDataset, mode: str, chosen: np.ndarray | Non
     rows = recognition.rows(mode, chosen)
     if not len(rows):
         return None
-    return ClassifierRows(recognition.embeddings[mode][rows], recognition.targets[rows], recognition.groups[rows])
+    return ClassifierRows(
+        recognition.embeddings[mode][rows],
+        recognition.targets[rows],
+        recognition.groups[rows],
+        recognition.observations.image_sha256.to_numpy()[rows],
+    )
 
 
 def fit_portion_model(
@@ -217,9 +224,9 @@ def fit_portion_model(
     if shared_mass_head:
         domains = np.zeros(len(dataset.labels), dtype=int)
     else:
-        domains = class_domains(dataset, unweighed_source)
+        domains = class_domains(dataset, fit, unweighed_source)
     if np.any(domains < 0):
-        raise ValueError("classes without weighed portions need portion_model.unweighed_class_mass_source")
+        raise ValueError("MLS005: classes without weighed portions need portion_model.unweighed_class_mass_source")
     for mode in modes:
         extra = classifier_rows(dataset, mode, recognition_fit)
         model, oof = fit_mode(
@@ -236,6 +243,7 @@ def fit_portion_model(
             seed,
             domains,
             extra,
+            image_hashes=dataset.observations.image_sha256.to_numpy(),
         )
         fitted_modes[mode] = model
         targets = dataset.targets[oof.rows]
@@ -306,16 +314,42 @@ def _leave_class_out_summary(dataset: PortionDataset, oof: FitDiagnostics) -> di
     return summary
 
 
-def fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndarray:
-    mask: np.ndarray = dataset.observations.split.isin(list(settings.fit_splits)).to_numpy()
-    return mask
+def dataset_splits(dataset: PortionDataset, settings: PortionModelSettings) -> SplitPlan:
+    recognition = dataset.recognition.observations if dataset.recognition is not None else None
+    return split_plan(dataset.observations, recognition, settings.fit_splits)
 
 
-def recognition_fit_mask(dataset: PortionDataset, settings: PortionModelSettings) -> np.ndarray | None:
-    if dataset.recognition is None:
-        return None
-    mask: np.ndarray = dataset.recognition.observations.recognition_split.isin(list(settings.fit_splits)).to_numpy()
-    return mask
+def outer_assignments(plan: SplitPlan, folds: int, seed: int, all_data: bool = False) -> np.ndarray:
+    pool = np.ones(plan.weighed, dtype=bool) if all_data else plan.fitted
+    assignment = np.full(plan.weighed, -1, dtype=int)
+    groups = plan.rows.group_id.to_numpy()[: plan.weighed][pool]
+    if len(np.unique(groups)) < folds:
+        raise ValueError("MLS005: fewer independent groups than requested folds")
+    assignment[pool] = group_folds(groups, folds, seed + 1)
+    return assignment
+
+
+def audit_splits(data: DataConfig, settings: PortionModelSettings, seed: int) -> dict[str, object]:
+    observations = load_labelled_observations(data)
+    extra = load_recognition_observations(data)
+    plan = split_plan(observations, extra, settings.fit_splits)
+    assignments = outer_assignments(plan, settings.cross_validation_folds, seed)
+    folds = []
+    for i in range(settings.cross_validation_folds):
+        fit, held, recognition = plan.fold(assignments, i)
+        folds.append(
+            {
+                "fold": i,
+                "fit_rows": int(fit.sum()),
+                "held_out_rows": int(held.sum()),
+                "excluded_rows": int((plan.fitted & ~fit & ~held).sum()),
+                "recognition_fit_rows": int(recognition.sum()) if recognition is not None else 0,
+                "lost_weighed_classes": sorted(
+                    set(observations.food_class[plan.fitted]) - set(observations.food_class[fit])
+                ),
+            }
+        )
+    return {**plan.audit(), "split_fingerprint": plan.fingerprint(), "development_folds": folds}
 
 
 def train_portion(
@@ -331,9 +365,18 @@ def train_portion(
     settings = portion_settings(model_config)
     snapshot = configured_densities(data_config, settings)
     dataset = load_portion_dataset(data_config, model_config, snapshot)
-    recognition_sources = sorted(set(dataset.recognition.sources.tolist())) if dataset.recognition is not None else []
+    plan = dataset_splits(dataset, settings)
+    recognition_sources = (
+        sorted(set(dataset.recognition.sources[plan.recognition_fit].tolist()))
+        if dataset.recognition is not None and plan.recognition_fit is not None
+        else []
+    )
     metadata: dict[str, object] = {
         "model_version": settings.version,
+        "split_protocol_version": 1,
+        "split_protocol": "grouped_with_image_exclusion",
+        "split_fingerprint": plan.fingerprint(),
+        "split_audit": plan.audit(),
         "backbone": settings.backbone.model_dump(),
         "hyperparameters": settings.model_dump(mode="json", exclude={"version", "backbone", "features_path"}),
         "energy_density_schema_version": 1,
@@ -351,17 +394,17 @@ def train_portion(
         "source_datasets": sorted(set(dataset.sources.tolist())),
         "classifier_only_source_datasets": recognition_sources,
         # Weighed from the image by the regressor of `unweighed_mass_source`, with leave-class-out spread.
-        "unweighed_mass_classes": unweighed_classes(dataset),
+        "unweighed_mass_classes": unweighed_classes(dataset, plan.fitted),
         "unweighed_mass_source": settings.unweighed_class_mass_source if settings.mass_heads == "per_source" else None,
         "mass_heads": settings.mass_heads,
     }
     model, diagnostics = fit_portion_model(
         dataset,
-        fit_mask(dataset, settings),
+        plan.fitted,
         hyperparameters(settings),
         experiment.seed,
         metadata,
-        recognition_fit=recognition_fit_mask(dataset, settings),
+        recognition_fit=plan.recognition_fit,
         unweighed_source=settings.unweighed_class_mass_source,
         shared_mass_head=settings.mass_heads == "shared",
     )

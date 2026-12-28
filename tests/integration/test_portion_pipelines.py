@@ -202,7 +202,9 @@ def test_portion_pipeline_reports_every_data_source(tmp_path: Path) -> None:
     # No energy density is configured for the second source, so it reports mass only.
     assert other["calories_kcal"] is None
     folds = metrics["grouped_cross_validation_other_sources"]["fpb"]
-    assert folds["primary_mode"] == "box" and folds["rows"] == 72
+    assert folds["primary_mode"] == "box" and folds["rows"] == 54
+    assert folds["protocol"] == "development"
+    assert metrics["split_status"] == "verified"
     assert "calories_kcal" not in folds
     assert "portion_scaled_pair" in metrics["grouped_cross_validation"]["calories_kcal"]
 

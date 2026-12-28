@@ -17,18 +17,19 @@ from food_calorie_estimation.data.energy_density import (
     energy_density_from_metadata,
     validate_energy_density_compatibility,
 )
+from food_calorie_estimation.data.isolation import protocol_status
 from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
 from food_calorie_estimation.pipelines.extract_features import portion_settings
 from food_calorie_estimation.pipelines.train_portion import (
     PortionDataset,
     configured_densities,
-    fit_mask,
+    dataset_splits,
     fit_portion_model,
     hyperparameters,
     load_portion_dataset,
-    recognition_fit_mask,
+    outer_assignments,
 )
-from food_calorie_estimation.portion_model import MODES, PortionModel, ResidualPool, group_folds, view_pairs
+from food_calorie_estimation.portion_model import MODES, PortionModel, ResidualPool, view_pairs
 from food_calorie_estimation.portion_simulation import (
     VARIANCE_COMPONENTS,
     DensityCv,
@@ -437,42 +438,42 @@ def cross_validate(
     energy_density: dict[str, float],
     experiment: ExperimentConfig,
     density_cv: DensityCv | None = None,
+    all_data: bool = False,
 ) -> dict[str, dict[str, object]]:
-    """Grouped K-fold over all portions, reported per data source.
-
-    Every source group is held out exactly once. Each fold refits the full procedure
-    (heads, temperature, residual pools) on the other groups of all sources, so the pooled
-    numbers use far more independent portions than the locked test splits.
-    Hyper-parameters stay fixed at the configured values.
-    """
+    """Cross-fit on the development pool, optionally including locked portions for research."""
 
     settings = portion_settings(model_config)
     hyper = hyperparameters(settings)
     spread: DensityCv = settings.energy_density_cv if density_cv is None else density_cv
-    outer = group_folds(dataset.groups, hyper.folds, experiment.seed + 1)
-    sources = sorted(set(dataset.sources.tolist()))
-    primaries = {source: primary_mode(dataset, dataset.sources == source) for source in sources}
+    plan = dataset_splits(dataset, settings)
+    outer = outer_assignments(plan, hyper.folds, experiment.seed, all_data)
+    pool = outer >= 0
+    fold_masks = [plan.fold(outer, i, all_data) for i in range(hyper.folds)]
+    for i, (fit, _, _) in enumerate(fold_masks):
+        if len(np.unique(dataset.groups[fit])) < hyper.folds:
+            raise ValueError(f"MLS005: insufficient independent groups for calibration in fold {i}")
+    sources = sorted(set(dataset.sources[pool].tolist()))
+    primaries = {source: primary_mode(dataset, pool & (dataset.sources == source)) for source in sources}
     frames: dict[str, dict[str, list[pd.DataFrame]]] = {source: {} for source in sources}
     groups: dict[str, dict[str, list[np.ndarray]]] = {source: {} for source in sources}
     correct: dict[str, list[np.ndarray]] = {source: [] for source in sources}
     mass_error: dict[str, list[np.ndarray]] = {source: [] for source in sources}
     mass_groups: dict[str, list[np.ndarray]] = {source: [] for source in sources}
     mass_relative: dict[str, list[np.ndarray]] = {source: [] for source in sources}
-    for fold in range(hyper.folds):
-        fitted = outer != fold
+    for fitted, control, recognition_fit in fold_masks:
         model, _ = fit_portion_model(
             dataset,
             fitted,
             hyper,
             experiment.seed,
             modes=tuple(sorted(set(primaries.values()))),
-            recognition_fit=recognition_fit_mask(dataset, settings),
+            recognition_fit=recognition_fit,
             unweighed_source=settings.unweighed_class_mass_source,
             shared_mass_head=settings.mass_heads == "shared",
         )
         for source in sources:
             primary = primaries[source]
-            held_out = ~fitted & (dataset.sources == source)
+            held_out = control & (dataset.sources == source)
             rows = np.flatnonzero(held_out & dataset.usable[primary])
             if not len(rows):
                 continue
@@ -511,10 +512,14 @@ def cross_validate(
         if not correct[source]:
             continue
         error = np.concatenate(mass_error[source])
-        actual_mass = np.exp(dataset.log_mass[(dataset.sources == source) & dataset.usable[primaries[source]]])
+        actual_mass = np.exp(dataset.log_mass[pool & (dataset.sources == source) & dataset.usable[primaries[source]]])
         result: dict[str, object] = {
             "folds": hyper.folds,
-            "protocol": "grouped K-fold over source portions; calibration cross-fitted inside each training part",
+            "protocol": "research_all" if all_data else "development",
+            "fold_sizes": [
+                {"fit": int(train.sum()), "held_out": int(test.sum()), "excluded": int((pool & ~train & ~test).sum())}
+                for train, test, _ in fold_masks
+            ],
             "primary_mode": primaries[source],
             "rows": int(len(error)),
             "source_groups": int(len(np.unique(np.concatenate(mass_groups[source])))),
@@ -581,6 +586,7 @@ def evaluate_portion(
     prediction_path: Path,
     metrics_path: Path,
     cross_validation: bool = True,
+    all_data_cv: bool = False,
 ) -> None:
     """Evaluate the frozen portion model once on the locked test split of every source, then cross-validate."""
 
@@ -598,7 +604,9 @@ def evaluate_portion(
     test = dataset.split("test")
     if not test.any():
         raise ValueError("processed observations require a non-empty test split")
-    fitted = fit_mask(dataset, settings)
+    plan = dataset_splits(dataset, settings)
+    status = protocol_status(model.metadata, plan.fingerprint())
+    fitted = plan.fitted
     holdouts: dict[str, dict[str, object]] = {}
     predictions: list[pd.DataFrame] = []
     for source in sorted(set(dataset.sources.tolist())):
@@ -625,6 +633,8 @@ def evaluate_portion(
         "energy_density_version": snapshot.version,
         "energy_density_fingerprint": snapshot.fingerprint(model.labels),
         "evaluation_split": "test",
+        "split_status": status,
+        "current_split_audit": plan.audit(),
         "fitted_splits": list(settings.fit_splits),
         "interval_level": experiment.interval_level,
         "n_simulations": experiment.n_simulations,
@@ -641,7 +651,7 @@ def evaluate_portion(
         "unweighed_mass_classes": model.metadata.get("unweighed_mass_classes", []),
     }
     if cross_validation:
-        folds = cross_validate(dataset, model_config, energy_density, experiment, density_cv)
+        folds = cross_validate(dataset, model_config, energy_density, experiment, density_cv, all_data_cv)
         metrics["grouped_cross_validation"] = folds.get(primary_source)
         metrics["grouped_cross_validation_other_sources"] = {
             source: value for source, value in folds.items() if source != primary_source
