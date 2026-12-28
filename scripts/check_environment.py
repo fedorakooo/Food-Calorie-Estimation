@@ -110,9 +110,9 @@ def check_config(training: str | None = None) -> None:
             required = [data.processed_path]
             if data.fpb:
                 required.append(data.fpb.processed_path)
+            if data.food101:
+                required.append(data.food101.processed_path)
             if training == "portion":
-                if data.food101:
-                    required.append(data.food101.processed_path)
                 required.append(model.portion_model.features_path)
             missing = [str(path) for path in required if not path.is_file()]
             if missing:

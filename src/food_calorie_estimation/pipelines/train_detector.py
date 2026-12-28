@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,43 +40,81 @@ def detector_settings(model_config: ModelConfig) -> DetectorSettings:
     return model_config.detector
 
 
-def detection_frames(data_config: DataConfig) -> pd.DataFrame:
-    """One row per frame: boxes as fractions of the frame, and a leak-safe detector split.
+def detector_split_fingerprint(frames: pd.DataFrame) -> str:
+    assignments = sorted(
+        frames[["source_dataset", "image_sha256", "split", "split_members"]].itertuples(index=False, name=None)
+    )
+    return hashlib.sha256(json.dumps(assignments, separators=(",", ":")).encode()).hexdigest()
 
-    A frame showing any test portion is a test frame, otherwise any validation portion
-    makes it a validation frame; only the remaining frames train the detector. Frames
-    with an unusable food box are dropped, because their annotation is incomplete.
-    """
+
+def _frame_roles(table: pd.DataFrame) -> pd.Series:
+    if "image_sha256" not in table or not table.image_sha256.astype(str).str.fullmatch("[0-9a-f]{64}").all():
+        raise ValueError("MLC001: missing detector image identity; run make prepare-data")
+    roles = pd.Series(0, index=table.index)
+    for field in ("split", "recognition_split"):
+        if field not in table:
+            continue
+        if not table[field].dropna().isin(_SPLIT_ORDER).all():
+            raise ValueError(f"MLS004: invalid {field}; run make prepare-data")
+        for priority, role in enumerate(reversed(_SPLIT_ORDER), start=1):
+            roles.loc[table[field].eq(role) & roles.lt(priority)] = priority
+    return roles
+
+
+def detection_frames(data_config: DataConfig) -> pd.DataFrame:
+    """Assign detector frames by the most protected object, including unweighed objects."""
 
     tables = [pd.read_parquet(data_config.processed_path)]
     if data_config.fpb is not None:
         tables.append(pd.read_parquet(data_config.fpb.processed_path))
+    priorities = []
+    for table in tables:
+        table["_priority"] = _frame_roles(table)
+        priorities.append(table.groupby("image_sha256")["_priority"].max())
+    if data_config.food101 is not None:
+        external = pd.read_parquet(data_config.food101.processed_path, columns=["image_sha256", "recognition_split"])
+        priorities.append(_frame_roles(external).groupby(external.image_sha256).max())
+    protected = pd.concat(priorities).groupby(level=0).max()
     rows: list[dict[str, object]] = []
     for table in tables:
-        if "image_sha256" not in table or table.image_path.isna().any():
-            raise ValueError("MLC001: missing detector image identity; run make prepare-data")
+        if table.image_path.isna().any():
+            raise ValueError("MLC001: missing detector image path; run make prepare-data")
+        identity = ["sample_id", "group_id", "split"]
+        if "recognition_split" in table:
+            identity.append("recognition_split")
+        table["_member"] = list(table[identity].fillna("").itertuples(index=False, name=None))
         for image_path, items in table.groupby("image_path", sort=True):
-            if items.image_sha256.nunique(dropna=False) != 1 or items.image_sha256.isna().any():
+            digest = items.image_sha256.iloc[0]
+            if items.image_sha256.nunique() != 1:
                 raise ValueError(f"MLC001: inconsistent image_sha256 for {image_path}; run make prepare-data")
+            priority = int(items["_priority"].max())
+            # Drop aliases in less protected pools rather than relabelling them as held-out.
+            if not priority or priority < protected.at[digest]:
+                continue
+            if priority == 1 and items["_priority"].eq(0).any():
+                continue
+            role = _SPLIT_ORDER[-priority]
             size = np.array([items.image_width.iloc[0], items.image_height.iloc[0]] * 2, dtype=float)
             boxes = items[["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]].to_numpy(dtype=float) / size
             if not np.all(np.isfinite(boxes)) or np.any(boxes[:, 2:] <= boxes[:, :2]):
                 continue
             coin = items[["coin_xmin", "coin_ymin", "coin_xmax", "coin_ymax"]].iloc[0].to_numpy(dtype=float) / size
-            splits = set(items.split.dropna())
             rows.append(
                 {
                     "image_path": str(image_path),
-                    "image_sha256": items.image_sha256.iloc[0],
+                    "image_sha256": digest,
+                    "split_members": tuple(sorted(items["_member"])),
                     "source_dataset": str(items.source_dataset.iloc[0]),
-                    "split": next((name for name in _SPLIT_ORDER if name in splits), "train"),
-                    "pure_split": len(splits) == 1 and bool(items.split.notna().all()),
+                    "split": role,
+                    "pure_split": bool(items.split.notna().all() and items.split.eq(role).all()),
                     "n_items": len(items),
                     "aspect": float(size[0] / size[1]),
                     "food_boxes": boxes.round(6).tolist(),
                     "coin_box": coin.round(6).tolist() if np.all(np.isfinite(coin)) else None,
                 }
             )
+    if not rows:
+        raise ValueError("MLS005: no eligible detector frames; check boxes and split assignments")
     return pd.DataFrame(rows)
 
 
@@ -430,6 +469,12 @@ def train_detector(
         ],
         ignore_index=True,
     )
+    if not selected.split.eq("train").any():
+        raise ValueError("MLS005: no training frames remain; check detector split assignments")
+    test_hashes = set(frames.loc[frames.split.eq("test"), "image_sha256"])
+    shared = test_hashes.intersection(selected.image_sha256)
+    if shared or selected.groupby("image_sha256").split.nunique().gt(1).any():
+        raise ValueError("MLS003: detector frame overlap; check training and validation selection")
     tokens = extract_detector_tokens(
         selected, settings.tokens_path, spec, settings.input_size, backbone, rebuild_cache=rebuild_cache
     )
@@ -450,6 +495,13 @@ def train_detector(
     }
     metadata: dict[str, Any] = {
         "detector_version": settings.version,
+        "split_protocol_version": 1,
+        "split_protocol": "grouped_with_image_exclusion",
+        "split_fingerprint": detector_split_fingerprint(frames),
+        "split_audit": {
+            "shared_fit_test_images": len(shared),
+            "eligible_frames": {name: int(frames.split.eq(name).sum()) for name in _SPLIT_ORDER},
+        },
         "classes": list(DETECTOR_CLASSES),
         "backbone": {"name": spec.name, "revision": spec.revision},
         "input_size": settings.input_size,

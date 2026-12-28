@@ -59,6 +59,7 @@ def _write_images(tmp_path: Path, data: DataConfig, model: ModelConfig) -> None:
         draw = ImageDraw.Draw(image)
         draw.rectangle((row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax), fill=_COLOURS[row.food_class])
         draw.rectangle((row.coin_xmin, row.coin_ymin, row.coin_xmax, row.coin_ymax), fill=(40, 40, 220))
+        image.putpixel((0, 0), (int(row.Index), 120, 120))
         image.save(row.image_path, format="PNG")
     observations["image_sha256"] = observations.image_path.map(
         lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()

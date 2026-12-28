@@ -43,7 +43,7 @@ def portion_group(food_class: str, grams: float | None, fallback: str) -> str:
     dish carries the same (class, grams) pair, also when the dish reappears inside a
     multi-dish set. That pair is therefore the leakage unit. Two portions of one class
     that weigh exactly the same share a group, which only makes splits more conservative.
-    Items without a measured weight are never fitted or scored and keep a per-image id.
+    Items without a measured weight have a per-image id and can train only the classifier.
     """
 
     if grams is None:
@@ -86,6 +86,17 @@ def recognition_splits(observations: pd.DataFrame) -> pd.Series:
             result.at[index] = splits[0]
         elif not splits:
             result.at[index] = "train"
+    # Unweighed objects in one frame may inherit different scene assignments.
+    # Preserve the protected objects without converting their neighbours to test labels.
+    for indices in observations.loc[candidates].groupby("image_path").groups.values():
+        if len(indices) < 2:
+            continue
+        assignments = result.loc[indices]
+        protected = next((role for role in ("test", "validation") if assignments.eq(role).any()), None)
+        if protected is not None:
+            result.loc[assignments.index[assignments.ne(protected)]] = None
+        elif assignments.isna().any():
+            result.loc[indices] = None
     return result
 
 

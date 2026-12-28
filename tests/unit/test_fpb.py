@@ -93,3 +93,26 @@ def test_never_weighed_classes_draw_leave_class_out_residuals_of_their_domain() 
     assert set(draws[50:]) == {7.0}
     with pytest.raises(ValueError, match="one entry per class"):
         ResidualPool.build(np.zeros(2), np.zeros(2, dtype=int), np.array(["a", "b"]), 2, 5.0, unseen=unseen)
+
+
+def test_unweighed_frame_keeps_only_the_protected_scene_assignment() -> None:
+    observations = pd.DataFrame(
+        {
+            "image_path": [
+                "mix_big_1.jpg",
+                "mix_big_2.jpg",
+                "mix_big_3.jpg",
+                "mix_big_3.jpg",
+                "mix_big_4.jpg",
+                "mix_big_5.jpg",
+                "mix_big_5.jpg",
+            ],
+            "food_class": ["tea", "rice", "tea", "rice", "plov", "plov", "apple"],
+            "split": ["train", "test", None, None, "validation", None, None],
+            "has_portion_label": [True, True, False, False, True, False, False],
+            "bbox_xmin": [1.0] * 7,
+        }
+    )
+    expected = [None, None, None, "test", None, "validation", None]
+    assert recognition_splits(observations).tolist() == expected
+    assert recognition_splits(observations.iloc[::-1]).sort_index().tolist() == expected
