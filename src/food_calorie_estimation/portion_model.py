@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from food_calorie_estimation.data.isolation import isolated_fit_mask
 from food_calorie_estimation.vision.calibration import fit_temperature
 from food_calorie_estimation.vision.classifier import softmax
 from food_calorie_estimation.vision.geometry import SCALED_FEATURES, UNSCALED_FEATURES
@@ -217,10 +218,13 @@ class ClassifierRows:
     embeddings: np.ndarray
     targets: np.ndarray
     groups: np.ndarray
+    image_hashes: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if not (len(self.embeddings) == len(self.targets) == len(self.groups)):
             raise ValueError("classifier rows need one target and one group per embedding")
+        if self.image_hashes is not None and self.image_hashes.shape != self.targets.shape:
+            raise ValueError("MLS001: classifier rows need one image hash per target")
 
 
 def view_pairs(units: np.ndarray, seed: int) -> np.ndarray:
@@ -272,7 +276,7 @@ def group_folds(groups: np.ndarray, folds: int, seed: int) -> np.ndarray:
 
     unique = np.unique(groups)
     if len(unique) < folds:
-        raise ValueError("fewer source groups than cross-validation folds")
+        raise ValueError("MLS005: fewer source groups than cross-validation folds")
     order = np.random.default_rng(seed).permutation(len(unique))
     fold_of_group = dict(zip(unique[order].tolist(), (np.arange(len(unique)) % folds).tolist(), strict=True))
     return np.array([fold_of_group[group] for group in groups.tolist()])
@@ -298,6 +302,19 @@ def _fit_classifier(
     return SoftmaxHead(labels, head.mean, head.scale, weights, bias)
 
 
+def _fold_masks(assignments: np.ndarray, image_hashes: np.ndarray | None) -> list[tuple[np.ndarray, np.ndarray]]:
+    masks = []
+    for fold in np.unique(assignments):
+        held_out = assignments == fold
+        inside = ~held_out
+        if image_hashes is not None:
+            inside = isolated_fit_mask(image_hashes, inside, held_out)
+        if not inside.any():
+            raise ValueError(f"MLS005: no training rows after image exclusion in fold {fold}")
+        masks.append((inside, held_out))
+    return masks
+
+
 def fit_mode(
     mode: str,
     labels: tuple[str, ...],
@@ -312,6 +329,7 @@ def fit_mode(
     seed: int,
     class_domains: np.ndarray | None = None,
     extra: ClassifierRows | None = None,
+    image_hashes: np.ndarray | None = None,
 ) -> tuple[ModeModel, FitDiagnostics]:
     """Fit heads on all `fit` rows and calibrate them by group-wise cross-fitting.
 
@@ -326,37 +344,58 @@ def fit_mode(
 
     rows = np.flatnonzero(fit)
     if not len(rows):
-        raise ValueError("fitting requires at least one row")
+        raise ValueError("MLS005: fitting requires at least one row")
     inverse = hyper.classifier_inverse_regularization
     penalties, standardize = _regularization(mode, len(labels), embeddings.shape[1], hyper)
     class_embeddings, class_targets, class_groups = embeddings[rows], targets[rows], groups[rows].astype(str)
+    if image_hashes is not None and image_hashes.shape != targets.shape:
+        raise ValueError("MLS001: each weighed row needs one image hash")
+    weighed_hashes = None if image_hashes is None else image_hashes[rows]
+    class_hashes = weighed_hashes
     if extra is not None and len(extra.targets):
+        if (extra.image_hashes is None) != (weighed_hashes is None):
+            raise ValueError("MLS001: supply image hashes for both weighed and classifier-only rows")
+        if weighed_hashes is not None and extra.image_hashes is not None:
+            class_hashes = np.concatenate([weighed_hashes, extra.image_hashes])
         class_embeddings = np.vstack([class_embeddings, np.asarray(extra.embeddings, dtype=float)])
         class_targets = np.concatenate([class_targets, np.asarray(extra.targets, dtype=int)])
         class_groups = np.concatenate([class_groups, np.asarray(extra.groups).astype(str)])
     class_folds = group_folds(class_groups, hyper.folds, seed)
-    folds = class_folds[: len(rows)]
+    masks = _fold_masks(class_folds, class_hashes)
+    for fold, (inside, held_out) in enumerate(masks):
+        if len(np.unique(class_targets[inside])) < 2:
+            raise ValueError(f"MLS005: fewer than two training classes in calibration fold {fold}")
+        if held_out[: len(rows)].any() and not inside[: len(rows)].any():
+            raise ValueError(f"MLS005: no weighed training rows in calibration fold {fold}")
 
     class_oof_logits = np.zeros((len(class_targets), len(labels)))
-    for fold in range(hyper.folds):
-        inside = class_folds != fold
+    for inside, held_out in masks:
         fold_head = _fit_classifier(class_embeddings[inside], class_targets[inside], labels, inverse)
-        class_oof_logits[~inside] = fold_head.logits(class_embeddings[~inside])
+        class_oof_logits[held_out] = fold_head.logits(class_embeddings[held_out])
     oof_logits = class_oof_logits[: len(rows)]
     oof_probabilities = softmax(oof_logits)
     features = mass_features(mode, oof_probabilities, geometry[rows], embeddings[rows])
     domains = np.zeros(len(labels), dtype=int) if class_domains is None else np.asarray(class_domains, dtype=int)
     oof_log_mass = np.zeros(len(rows))
-    for fold in range(hyper.folds):
-        inside = folds != fold
-        if inside.all():
+    for class_inside, class_held_out in masks:
+        inside, held_out = class_inside[: len(rows)], class_held_out[: len(rows)]
+        if not held_out.any():
             continue
         fold_mass = MassExperts.fit(
             features[inside], log_mass[rows][inside], targets[rows][inside], domains, penalties, standardize
         )
-        oof_log_mass[~inside] = fold_mass.predict(features[~inside], oof_probabilities[~inside])
+        oof_log_mass[held_out] = fold_mass.predict(features[held_out], oof_probabilities[held_out])
     unseen_log_mass = _leave_class_out_log_mass(
-        features, log_mass[rows], targets[rows], oof_probabilities, domains, penalties, standardize, hyper.folds, seed
+        features,
+        log_mass[rows],
+        targets[rows],
+        oof_probabilities,
+        domains,
+        penalties,
+        standardize,
+        hyper.folds,
+        seed,
+        weighed_hashes,
     )
 
     classifier = _fit_classifier(class_embeddings, class_targets, labels, inverse)
@@ -404,6 +443,7 @@ def _leave_class_out_log_mass(
     standardize: np.ndarray,
     folds: int,
     seed: int,
+    image_hashes: np.ndarray | None,
 ) -> np.ndarray | None:
     """Predict each row with a regressor fitted without any row of its class (None if under two classes).
 
@@ -417,10 +457,9 @@ def _leave_class_out_log_mass(
         return None
     class_folds = group_folds(targets.astype(str), min(folds, n_classes), seed + 1)
     predictions = np.zeros(len(targets))
-    for fold in np.unique(class_folds):
-        inside = class_folds != fold
+    for inside, held_out in _fold_masks(class_folds, image_hashes):
         head = MassExperts.fit(features[inside], log_mass[inside], targets[inside], domains, penalties, standardize)
-        predictions[~inside] = head.predict(features[~inside], probabilities[~inside])
+        predictions[held_out] = head.predict(features[held_out], probabilities[held_out])
     return predictions
 
 
