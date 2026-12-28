@@ -7,3 +7,51 @@ energy_density_path: configs/energy_density.yaml
 processed_path: data/processed/observations.parquet
 seed: 42
 minimum_class_size: 20
+# Second source: Food Portion Benchmark (ISSAI, CC BY-NC 4.0). YOLO boxes with measured grams, no coin.
+# hf download issai/Food_Portion_Benchmark --repo-type dataset --include "FPB_Dataset/RGB/*" --local-dir data/raw/fpb
+fpb:
+  raw_root: data/raw/fpb/FPB_Dataset/RGB
+  revision: 53fcacf4b9dbe24c1c6ffa5a2cdb9d8c502e482f
+  processed_path: data/processed/fpb-observations.parquet
+  # FPB names that mean a different food than the ECUSTFD class of the same name, and two typos.
+  class_aliases:
+    bread: rye_bread
+    bun: sweet_bun
+    egg: fried_egg
+    lentiil_soup: lentil_soup
+    pomergranate_juice: pomegranate_juice
+# Third source: Food-101 (ETH Zurich; Hugging Face parquet). One dish per photo with a class label only: no box,
+# no mass, no scale. It widens the classifier's vocabulary; the mass of its dishes is estimated from each photo by the
+# FPB plate regressor. Research use only: the photos come from foodspotting.com and the licence is unknown.
+# hf download ethz/food101 --repo-type dataset --revision 83488de741c1bd1ce27aa6a2b33e19c7bdf92ca9 --include "data/*.parquet" "README.md" --local-dir data/raw/food101
+food101:
+  raw_root: data/raw/food101
+  revision: 83488de741c1bd1ce27aa6a2b33e19c7bdf92ca9
+  processed_path: data/processed/food101-observations.parquet
+  images_dir: data/raw/food101/images
+  train_shards:
+    - data/train-00000-of-00008.parquet
+    - data/train-00001-of-00008.parquet
+    - data/train-00002-of-00008.parquet
+    - data/train-00003-of-00008.parquet
+    - data/train-00004-of-00008.parquet
+    - data/train-00005-of-00008.parquet
+    - data/train-00006-of-00008.parquet
+    - data/train-00007-of-00008.parquet
+  test_shards:
+    - data/validation-00000-of-00003.parquet
+    - data/validation-00001-of-00003.parquet
+    - data/validation-00002-of-00003.parquet
+  max_train_images_per_class: 200
+  max_test_images_per_class: 50
+  # Food-101 classes that are the same food as an existing class merge with it; `beet_salad` is a different dish
+  # from FPB's beet salad (roasted beets with goat cheese) and stays separate.
+  class_aliases:
+    baklava: pahlava
+    beet_salad: roasted_beet_salad
+    chicken_quesadilla: quesadilla
+    cup_cakes: cupcake
+    donuts: doughnut
+    grilled_salmon: salmon
+    hamburger: burger
+    ice_cream: icecream

@@ -8,3 +8,41 @@ calorie_model:
   distribution: empirical
   small_class_policy: exclude
   minimum_class_size: 20
+
+# Image-conditional class + portion-mass model on frozen DINOv2 crop embeddings.
+# Hyper-parameters were chosen on the train/validation splits only (see docs/MODEL_CARD.md).
+portion_model:
+  version: ecustfd-fpb-food101-dinov2s-portion-v5
+  backbone:
+    name: facebook/dinov2-small
+    revision: ed25f3a31f01632728cabb09d1542f84ab7b0056
+    input_size: 224
+    crop_margin: 0.15
+  features_path: data/interim/dinov2-features.npz
+  classifier_inverse_regularization: 0.1
+  geometry_penalty: 0.0001
+  class_penalty: 0.001
+  embedding_penalty: 0.1
+  cross_validation_folds: 5
+  energy_density_cv: 0.05
+  fit_splits: [train, validation]
+  class_residual_prior_groups: 5.0
+  # Classes never weighed (Food-101, unweighed FPB items) are weighed from the photo by the FPB plate regressor.
+  unweighed_class_mass_source: fpb
+  # One mass regressor per weighed source, blended by class probability; `shared` (a single regressor) was worse
+  # on both sources, see docs/MODEL_CARD.md.
+  mass_heads: per_source
+
+# Food / coin detector: a convolutional head on patch tokens of the same frozen backbone.
+# Frames that show a test portion are never used for training; see docs/MODEL_CARD.md.
+detector:
+  version: ecustfd-fpb-dinov2s-detector-v1
+  input_size: 518
+  width: 128
+  tokens_path: data/interim/detector-tokens.npy
+  max_train_frames: 4500
+  max_validation_frames: 800
+  epochs: 8
+  batch_size: 16
+  learning_rate: 0.001
+  nms_iou: 0.3

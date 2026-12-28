@@ -13,19 +13,15 @@ def image_feature(path: str | Path, input_size: int) -> np.ndarray:
     """Decode, orient, resize, and return a normalized RGB histogram feature."""
 
     with Image.open(path) as image:
-        image = ImageOps.exif_transpose(image).convert("RGB").resize((input_size, input_size))
-        pixels = np.asarray(image, dtype=np.uint8)
-    histograms = [
-        np.histogram(pixels[..., channel], bins=16, range=(0, 256))[0] for channel in range(3)
-    ]
+        resized = ImageOps.exif_transpose(image).convert("RGB").resize((input_size, input_size))
+        pixels = np.asarray(resized, dtype=np.uint8)
+    histograms = [np.histogram(pixels[..., channel], bins=16, range=(0, 256))[0] for channel in range(3)]
     feature = np.concatenate(histograms).astype(float)
     return feature / feature.sum()
 
 
 @dataclass(frozen=True)
 class CentroidClassifier:
-    """Nearest-centroid classifier that exposes class logits rather than labels only."""
-
     labels: tuple[str, ...]
     centroids: np.ndarray
     scale: float
