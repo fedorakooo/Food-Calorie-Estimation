@@ -10,7 +10,6 @@ import pandas as pd
 from food_calorie_estimation.calorie_model import (
     empirical_crps,
     fit_empirical_distributions,
-    row_generator,
     simulate_mixture,
 )
 from food_calorie_estimation.config import DataConfig, ExperimentConfig, ModelConfig
@@ -30,12 +29,16 @@ from food_calorie_estimation.pipelines.train_portion import (
     recognition_fit_mask,
 )
 from food_calorie_estimation.portion_model import MODES, PortionModel, ResidualPool, group_folds, view_pairs
-from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, DensityCv, simulate_portion_calories
+from food_calorie_estimation.portion_simulation import (
+    VARIANCE_COMPONENTS,
+    DensityCv,
+    mass_interval,
+    simulate_portion_calories,
+)
 from food_calorie_estimation.vision.calibration import classification_metrics
 from food_calorie_estimation.vision.classifier import softmax
 
 _CHUNK_ROWS = 256
-_MASS_DRAWS = 2_000
 Statistic = Callable[[np.ndarray], float]
 
 
@@ -193,21 +196,6 @@ def class_prior_summary(
     summary = pd.concat(frames, ignore_index=True)
     summary.insert(0, "sample_id", sample_ids)
     return summary
-
-
-def mass_interval(
-    probabilities: np.ndarray, log_mass_mean: np.ndarray, residuals: ResidualPool, interval_level: float, seed: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the central mass interval (grams) implied by the class-aware residual pool."""
-
-    alpha = (1 - interval_level) / 2
-    lower, upper = np.empty(len(log_mass_mean)), np.empty(len(log_mass_mean))
-    for row, weights in enumerate(probabilities):
-        rng = row_generator(seed, row, None)
-        chosen = rng.choice(len(weights), size=_MASS_DRAWS, p=weights / weights.sum())
-        draws = log_mass_mean[row] + residuals.sample(rng, chosen)
-        lower[row], upper[row] = np.exp(np.quantile(draws, [alpha, 1 - alpha]))
-    return lower, upper
 
 
 def mass_metrics(

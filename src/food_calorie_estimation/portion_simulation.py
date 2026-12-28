@@ -20,6 +20,7 @@ class PortionSimulation:
     variance_shares: np.ndarray
 
 
+_MASS_DRAWS = 2_000
 VARIANCE_COMPONENTS = ("class", "mass", "density")
 # One coefficient of variation for every class, or one per class name.
 DensityCv = float | Mapping[str, float]
@@ -115,3 +116,18 @@ def simulate_portion_calories(
         calories[row] = noiseless * noise
         shares[row] = _variance_shares(calories[row], noiseless, chosen)
     return PortionSimulation(calories, mass, supported_mass, normalized, shares)
+
+
+def mass_interval(
+    probabilities: np.ndarray, log_mass_mean: np.ndarray, residuals: ResidualPool, interval_level: float, seed: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the central mass interval (grams) implied by the class-aware residual pool."""
+
+    alpha = (1 - interval_level) / 2
+    lower, upper = np.empty(len(log_mass_mean)), np.empty(len(log_mass_mean))
+    for row, weights in enumerate(probabilities):
+        rng = row_generator(seed, row, None)
+        chosen = rng.choice(len(weights), size=_MASS_DRAWS, p=weights / weights.sum())
+        draws = log_mass_mean[row] + residuals.sample(rng, chosen)
+        lower[row], upper[row] = np.exp(np.quantile(draws, [alpha, 1 - alpha]))
+    return lower, upper
