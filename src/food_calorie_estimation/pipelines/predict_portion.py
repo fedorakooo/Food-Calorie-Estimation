@@ -1,77 +1,36 @@
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from PIL import Image
 
 from food_calorie_estimation.data.energy_density import energy_density_from_metadata
 from food_calorie_estimation.data.ingest import read_annotation_objects
-from food_calorie_estimation.pipelines.evaluate_portion import mass_interval
+from food_calorie_estimation.pipelines.portion_inference import (
+    artifact_backbone,
+    image_digest,
+    infer_items,
+    resolve_detections,
+    sample_interval,
+    simulate_items,
+)
 from food_calorie_estimation.portion_model import PortionModel
-from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, simulate_portion_calories
+from food_calorie_estimation.portion_simulation import VARIANCE_COMPONENTS, mass_interval
 from food_calorie_estimation.vision.detector import FoodDetector
-from food_calorie_estimation.vision.embeddings import BackboneSpec, Box, FrozenBackbone, load_rgb, square_crop
-from food_calorie_estimation.vision.geometry import scaled_geometry, unscaled_geometry
+from food_calorie_estimation.vision.embeddings import Box, FrozenBackbone, load_rgb
 
 _LOW_CONFIDENCE = 0.5
 _UNSUPPORTED_MASS = 0.01
-
-
-def _interval(samples: np.ndarray, interval_level: float) -> list[float]:
-    alpha = (1 - interval_level) / 2
-    return [float(np.quantile(samples, alpha)), float(np.quantile(samples, 1 - alpha))]
-
-
-def _backbone_spec(metadata: dict[str, Any]) -> BackboneSpec:
-    try:
-        backbone = metadata["backbone"]
-        return BackboneSpec(
-            str(backbone["name"]),
-            str(backbone["revision"]),
-            int(backbone["input_size"]),
-            float(backbone["crop_margin"]),
-        )
-    except (KeyError, TypeError, ValueError) as error:
-        raise ValueError("portion model artifact has no valid backbone specification") from error
 
 
 def _summary(samples: np.ndarray, interval_level: float) -> dict[str, object]:
     return {
         "mean": float(samples.mean()),
         "median": float(np.median(samples)),
-        "interval": _interval(samples, interval_level),
+        "interval": sample_interval(samples, interval_level),
     }
-
-
-def infer_items(
-    model: PortionModel, extractor: FrozenBackbone, image: Image.Image, boxes: Sequence[Box | None], coin: Box | None
-) -> tuple[str, np.ndarray, np.ndarray]:
-    """Return the mode used, class probabilities and predicted log mass for the food items of one image.
-
-    The most informative available mode is used: food boxes plus a reference-coin box
-    ("scaled"), food boxes only ("box"), or the whole frame ("image", a single `None` box).
-    """
-
-    mode = "image" if boxes[0] is None else ("scaled" if coin is not None else "box")
-    if mode not in model.modes:
-        raise ValueError(f"portion model artifact has no {mode!r} mode")
-    spec = extractor.spec
-    embeddings = extractor.embed([square_crop(image, box, spec.crop_margin, spec.input_size) for box in boxes])
-    if mode == "scaled":
-        geometry = scaled_geometry(np.array(boxes, dtype=float), np.tile(np.array(coin, dtype=float), (len(boxes), 1)))
-        if not np.all(np.isfinite(geometry)):
-            raise ValueError("the coin box is degenerate")
-    elif mode == "box":
-        sizes = np.tile([image.width, image.height], (len(boxes), 1))
-        geometry = unscaled_geometry(np.array(boxes, dtype=float), sizes)
-    else:
-        geometry = np.zeros((1, 0))
-    probabilities, log_mass = model.modes[mode].predict(mode, embeddings.astype(float), geometry)
-    return mode, probabilities, log_mass
 
 
 def _view_inputs(
@@ -91,12 +50,7 @@ def _view_inputs(
         return list(food_boxes), coin_box, [None] * len(food_boxes), False
     if detector is None:
         return [None], None, [None], False
-    detections = detector.detect(image)
-    foods = [item for item in detections if item.label == "food"]
-    if not foods:
-        return [None], None, [None], True
-    coin = next((item.box for item in detections if item.label == "coin"), None)
-    return [item.box for item in foods], coin, [item.score for item in foods], False
+    return resolve_detections(detector.detect(image))
 
 
 def predict_portion(
@@ -146,10 +100,9 @@ def predict_portion(
     model = PortionModel.load(artifact_path)
     snapshot = energy_density_from_metadata(model.metadata)
     energy_density = dict(snapshot.kcal_per_100g)
-    density_cv = snapshot.cv_by_class
     approximate = snapshot.approximate_classes
     never_weighed = set(model.metadata.get("unweighed_mass_classes", []))
-    extractor = backbone or FrozenBackbone(_backbone_spec(model.metadata))
+    extractor = backbone or FrozenBackbone(artifact_backbone(model.metadata))
     if detector is None and detector_path is not None and not annotations and not food_boxes:
         detector = FoodDetector.load(detector_path, extractor)
 
@@ -183,7 +136,7 @@ def predict_portion(
     else:
         probabilities, log_mass_mean, residuals = view_probabilities[0], view_log_mass[0], mode_model.residuals
 
-    digest = hashlib.sha256(b"".join(path.read_bytes() for path in paths)).hexdigest()
+    digest = image_digest(paths)
     supported = np.array([label in energy_density for label in model.labels])
     common_warnings = ["research_only"]
     if mode != "scaled":
@@ -193,9 +146,7 @@ def predict_portion(
     mass_low, mass_high = mass_interval(probabilities, log_mass_mean, residuals, interval_level, seed)
 
     items: list[dict[str, object]] = []
-    calorie_samples = np.zeros(n_simulations)
-    mass_samples: np.ndarray | None = np.zeros(n_simulations)
-    with_calories = 0
+    draws = simulate_items(probabilities, model.labels, snapshot, log_mass_mean, residuals, n_simulations, seed, digest)
     for index, row in enumerate(probabilities):
         ranked = np.argsort(row)[::-1][: min(top_k, len(model.labels))]
         top_class = model.labels[int(row.argmax())]
@@ -223,23 +174,11 @@ def predict_portion(
                 "interval": [float(mass_low[index]), float(mass_high[index])],
             },
         }
-        if not supported[int(row.argmax())]:
-            # Never report calories borrowed from a different food than the one recognised.
+        simulation = draws.items[index]
+        if simulation is None:
             warnings.append("top_class_has_no_energy_density")
             item["calories_kcal"] = None
-            mass_samples = None
         else:
-            simulation = simulate_portion_calories(
-                row[None, :],
-                model.labels,
-                energy_density,
-                log_mass_mean[index : index + 1],
-                residuals,
-                density_cv,
-                n_simulations,
-                seed,
-                row_keys=(f"{digest}:{index}",),
-            )
             samples = simulation.calories_kcal[0]
             if simulation.supported_probability_mass[0] < 1 - _UNSUPPORTED_MASS:
                 warnings.append("unsupported_class_probability_discarded")
@@ -252,20 +191,16 @@ def predict_portion(
                 name: float(simulation.variance_shares[0, position])
                 for position, name in enumerate(VARIANCE_COMPONENTS)
             }
-            calorie_samples = calorie_samples + samples
-            with_calories += 1
-            if mass_samples is not None:
-                mass_samples = mass_samples + simulation.mass_g[0]
         item["warnings"] = warnings
         items.append(item)
 
     total: dict[str, object] | None = None
-    if with_calories:
+    if draws.calories is not None:
         # The sum covers the items with calories; the two counters say whether that is the whole photo.
         total = {
-            **_summary(calorie_samples, interval_level),
-            "items_included": with_calories,
-            "items_without_calories": len(items) - with_calories,
+            **_summary(draws.calories, interval_level),
+            "items_included": draws.included,
+            "items_without_calories": len(items) - draws.included,
         }
     return {
         "input_images": [str(path) for path in paths],
@@ -280,7 +215,7 @@ def predict_portion(
         "total_calories_kcal": total,
         "total_mass_g": {
             "estimate": float(np.exp(log_mass_mean).sum()),
-            "interval": None if mass_samples is None else _interval(mass_samples, interval_level),
+            "interval": None if draws.mass is None else sample_interval(draws.mass, interval_level),
         },
         "interval_level": interval_level,
         "n_simulations": n_simulations,
