@@ -325,7 +325,9 @@ def outer_assignments(plan: SplitPlan, folds: int, seed: int, all_data: bool = F
     groups = plan.rows.group_id.to_numpy()[: plan.weighed][pool]
     if len(np.unique(groups)) < folds:
         raise ValueError("MLS005: fewer independent groups than requested folds")
-    assignment[pool] = group_folds(groups, folds, seed + 1)
+    labels = plan.rows.food_class.to_numpy()[: plan.weighed][pool]
+    strata = None if all_data else np.unique(labels, return_inverse=True)[1]
+    assignment[pool] = group_folds(groups, folds, seed + 1, strata)
     return assignment
 
 

@@ -66,3 +66,13 @@ def test_classification_metrics_reward_calibrated_confidence() -> None:
     assert expected_calibration_error(overconfident, targets) == pytest.approx(0.5)
     with pytest.raises(ValueError, match="one probability row"):
         classification_metrics(perfect[:2], targets)
+
+
+def test_group_folds_balance_classes_without_separating_related_views() -> None:
+    groups = np.repeat(np.arange(18).astype(str), 3)
+    targets = np.repeat([0, 1], 27)
+    assignment = group_folds(groups, 3, 5, targets)
+    for i in range(3):
+        assert np.bincount(targets[assignment == i]).tolist() == [9, 9]
+    reverse = group_folds(groups[::-1], 3, 5, targets[::-1])
+    np.testing.assert_array_equal(assignment, reverse[::-1])

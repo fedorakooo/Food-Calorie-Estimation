@@ -271,13 +271,18 @@ def _regularization(
     return penalties, standardize
 
 
-def group_folds(groups: np.ndarray, folds: int, seed: int) -> np.ndarray:
+def group_folds(groups: np.ndarray, folds: int, seed: int, targets: np.ndarray | None = None) -> np.ndarray:
     """Assign rows to folds so that every source group lands in exactly one fold."""
 
     unique = np.unique(groups)
     if len(unique) < folds:
         raise ValueError("MLS005: fewer source groups than cross-validation folds")
     order = np.random.default_rng(seed).permutation(len(unique))
+    if targets is not None:
+        # Spread rare classes over calibration folds without breaking multi-item groups.
+        representative = np.full(len(unique), int(targets.max()) + 1)
+        np.minimum.at(representative, np.searchsorted(unique, groups), targets)
+        order = order[np.argsort(representative[order], kind="stable")]
     fold_of_group = dict(zip(unique[order].tolist(), (np.arange(len(unique)) % folds).tolist(), strict=True))
     return np.array([fold_of_group[group] for group in groups.tolist()])
 
@@ -313,6 +318,23 @@ def _fold_masks(assignments: np.ndarray, image_hashes: np.ndarray | None) -> lis
             raise ValueError(f"MLS005: no training rows after image exclusion in fold {fold}")
         masks.append((inside, held_out))
     return masks
+
+
+def _cross_fitted_logits(
+    embeddings: np.ndarray,
+    targets: np.ndarray,
+    labels: tuple[str, ...],
+    inverse: float,
+    masks: list[tuple[np.ndarray, np.ndarray]],
+) -> np.ndarray:
+    for fold, (inside, _) in enumerate(masks):
+        if len(np.unique(targets[inside])) < 2:
+            raise ValueError(f"MLS005: fewer than two training classes in calibration fold {fold}")
+    logits = np.empty((len(targets), len(labels)))
+    for inside, held_out in masks:
+        head = _fit_classifier(embeddings[inside], targets[inside], labels, inverse)
+        logits[held_out] = head.logits(embeddings[held_out])
+    return logits
 
 
 def fit_mode(
@@ -360,18 +382,13 @@ def fit_mode(
         class_embeddings = np.vstack([class_embeddings, np.asarray(extra.embeddings, dtype=float)])
         class_targets = np.concatenate([class_targets, np.asarray(extra.targets, dtype=int)])
         class_groups = np.concatenate([class_groups, np.asarray(extra.groups).astype(str)])
-    class_folds = group_folds(class_groups, hyper.folds, seed)
+    class_folds = group_folds(class_groups, hyper.folds, seed, class_targets)
     masks = _fold_masks(class_folds, class_hashes)
     for fold, (inside, held_out) in enumerate(masks):
-        if len(np.unique(class_targets[inside])) < 2:
-            raise ValueError(f"MLS005: fewer than two training classes in calibration fold {fold}")
         if held_out[: len(rows)].any() and not inside[: len(rows)].any():
             raise ValueError(f"MLS005: no weighed training rows in calibration fold {fold}")
 
-    class_oof_logits = np.zeros((len(class_targets), len(labels)))
-    for inside, held_out in masks:
-        fold_head = _fit_classifier(class_embeddings[inside], class_targets[inside], labels, inverse)
-        class_oof_logits[held_out] = fold_head.logits(class_embeddings[held_out])
+    class_oof_logits = _cross_fitted_logits(class_embeddings, class_targets, labels, inverse, masks)
     oof_logits = class_oof_logits[: len(rows)]
     oof_probabilities = softmax(oof_logits)
     features = mass_features(mode, oof_probabilities, geometry[rows], embeddings[rows])
@@ -381,8 +398,22 @@ def fit_mode(
         inside, held_out = class_inside[: len(rows)], class_held_out[: len(rows)]
         if not held_out.any():
             continue
+        training_features = features[inside]
+        if class_hashes is not None:
+            # Global OOF features can encode the mass fold's held-out images through other classifiers.
+            nested = group_folds(class_groups[class_inside], hyper.folds, seed, class_targets[class_inside])
+            nested_logits = _cross_fitted_logits(
+                class_embeddings[class_inside],
+                class_targets[class_inside],
+                labels,
+                inverse,
+                _fold_masks(nested, class_hashes[class_inside]),
+            )
+            training_features = mass_features(
+                mode, softmax(nested_logits[: int(inside.sum())]), geometry[rows[inside]], embeddings[rows[inside]]
+            )
         fold_mass = MassExperts.fit(
-            features[inside], log_mass[rows][inside], targets[rows][inside], domains, penalties, standardize
+            training_features, log_mass[rows][inside], targets[rows][inside], domains, penalties, standardize
         )
         oof_log_mass[held_out] = fold_mass.predict(features[held_out], oof_probabilities[held_out])
     unseen_log_mass = _leave_class_out_log_mass(

@@ -7,8 +7,8 @@ from food_calorie_estimation.portion_model import ClassifierRows, Hyperparameter
 def test_oof_excludes_shared_images_from_mass_and_classifier_training() -> None:
     rng = np.random.default_rng(42)
     groups = np.array([f"group{i}" for i in range(32)])
-    folds = group_folds(groups, 3, 5)
     targets = np.arange(len(groups)) % 2
+    folds = group_folds(groups, 3, 5, targets)
     conflicting = np.flatnonzero((folds == folds[-1]) & (targets != targets[0]))[0]
     extra_row = len(groups) - 1
     assert folds[0] != folds[extra_row]
@@ -44,7 +44,9 @@ def test_oof_excludes_shared_images_from_mass_and_classifier_training() -> None:
     assert unseen[0] == pytest.approx(changed_unseen[0])
     assert not np.allclose(oof, changed)
     embeddings[extra_row] += 10.0
-    np.testing.assert_allclose(logits[0], evaluate()[0][0])
+    updated_logits, updated_mass, _, _ = evaluate()
+    np.testing.assert_allclose(logits[0], updated_logits[0])
+    np.testing.assert_allclose(changed[0], updated_mass[0])
     embeddings[extra_row] -= 10.0
     embeddings[0] -= 10.0
     np.testing.assert_allclose(extra, evaluate()[-1])
