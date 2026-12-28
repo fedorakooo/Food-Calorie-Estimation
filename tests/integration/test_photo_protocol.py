@@ -99,6 +99,7 @@ def test_inference_and_photo_totals_agree(
         assert state == "unavailable" and pd.isna(row["predicted_calories"])
     report = json.loads(metrics.read_text())
     assert report["evaluation_protocol_version"] == 2
+    assert report["portion_split_status"] == report["detector_split_status"] == "legacy_unverified"
     scores = report["sources"]["test"]
     if state == "partial":
         assert isinstance(total, dict)

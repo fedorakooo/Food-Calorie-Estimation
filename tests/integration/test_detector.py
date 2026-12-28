@@ -130,7 +130,9 @@ def test_detector_trains_and_drives_whole_photo_prediction_and_evaluation(tmp_pa
     evaluate_photo(
         data, experiment, portion, detector, tmp_path / "photo.parquet", metrics_path, backbone=backbone  # type: ignore[arg-type]
     )
-    scores = json.loads(metrics_path.read_text(encoding="utf-8"))["sources"]["test"]
+    report = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert report["portion_split_status"] == report["detector_split_status"] == "verified"
+    scores = report["sources"]["test"]
     assert scores["detection"]["frames"] == 18 and scores["detection"]["recall"] > 0.8
     assert scores["coin"]["recall"] > 0.8
     assert scores["detected_test_items"]["n"] >= 15

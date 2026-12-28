@@ -8,7 +8,9 @@ import pandas as pd
 
 from food_calorie_estimation.config import DataConfig, ExperimentConfig
 from food_calorie_estimation.data.energy_density import energy_density_from_metadata, validate_observations
+from food_calorie_estimation.data.isolation import protocol_status, split_plan
 from food_calorie_estimation.pipelines.compare_models import _cluster_bootstrap
+from food_calorie_estimation.pipelines.extract_features import load_labelled_observations, load_recognition_observations
 from food_calorie_estimation.pipelines.portion_inference import (
     artifact_backbone,
     image_digest,
@@ -17,7 +19,11 @@ from food_calorie_estimation.pipelines.portion_inference import (
     sample_interval,
     simulate_items,
 )
-from food_calorie_estimation.pipelines.train_detector import detection_frames, match_detections
+from food_calorie_estimation.pipelines.train_detector import (
+    detection_frames,
+    detector_split_fingerprint,
+    match_detections,
+)
 from food_calorie_estimation.portion_model import PortionModel
 from food_calorie_estimation.vision.detector import FoodDetector, box_iou
 from food_calorie_estimation.vision.embeddings import Box, FrozenBackbone, load_rgb
@@ -179,16 +185,12 @@ def evaluate_photo(
     max_frames: int | None = None,
     backbone: FrozenBackbone | None = None,
 ) -> None:
-    """Score the whole photo pipeline (detector, classifier, mass, calories) on frames the detector never saw.
-
-    Held-out frames are those showing at least one test portion. Detection is scored on all
-    of them; class, mass and calories on detected test items; photo totals only on frames
-    whose every annotated item is a weighed test portion.
-    """
+    """Score detections on test frames and totals on fully weighed test frames."""
 
     model = PortionModel.load(portion_artifact)
     snapshot = energy_density_from_metadata(model.metadata)
     held_out = detection_frames(data_config)
+    detector_fingerprint = detector_split_fingerprint(held_out)
     held_out = held_out[held_out.split == "test"].reset_index(drop=True)
     if held_out.empty:
         raise ValueError("no held-out frames: processed observations need a test split")
@@ -200,8 +202,18 @@ def evaluate_photo(
         tables.append(pd.read_parquet(data_config.fpb.processed_path))
     for table in tables:
         validate_observations(table, snapshot)
+    fingerprint = ""
+    if "split_fingerprint" in model.metadata:
+        plan = split_plan(
+            load_labelled_observations(data_config),
+            load_recognition_observations(data_config),
+            model.metadata.get("fitted_splits", []),
+        )
+        fingerprint = plan.fingerprint()
+    portion_status = protocol_status(model.metadata, fingerprint)
     extractor = backbone or FrozenBackbone(artifact_backbone(model.metadata))
     detector = FoodDetector.load(detector_artifact, extractor)
+    detector_status = protocol_status(detector.metadata, detector_fingerprint)
     observations = {str(path): rows for path, rows in pd.concat(tables, ignore_index=True).groupby("image_path")}
 
     frame_records: list[dict[str, object]] = []
@@ -212,10 +224,12 @@ def evaluate_photo(
         truth_boxes = truth[_BOX_COLUMNS].to_numpy(dtype=float)
         truth_coin = truth[_COIN_COLUMNS].iloc[0].to_numpy(dtype=float)
         has_coin = bool(np.all(np.isfinite(truth_coin)))
+        digest = image_digest([Path(path)])
+        if digest != frame.image_sha256:
+            raise ValueError(f"MLC001: image_sha256 mismatch for {path}; rerun prepare-data")
         image = load_rgb(path)
         detections = detector.detect(image)
         resolved_boxes, reference, confidence, fallback = resolve_detections(detections)
-        digest = image_digest([Path(path)])
         mode, probabilities, log_mass = infer_items(model, extractor, image, resolved_boxes, reference)
         draws = simulate_items(
             probabilities,
@@ -329,7 +343,9 @@ def evaluate_photo(
         "detector_version": detector.metadata.get("detector_version"),
         "energy_density_version": snapshot.version,
         "energy_density_fingerprint": snapshot.fingerprint(model.labels),
-        "held_out_frames": "frames showing at least one test portion; none was used to train the detector",
+        "held_out_frames": "frames with at least one test portion or test recognition item",
+        "portion_split_status": portion_status,
+        "detector_split_status": detector_status,
         "match_iou": _MATCH_IOU,
         "n_simulations": experiment.n_simulations,
         "seed": experiment.seed,
