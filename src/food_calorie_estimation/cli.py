@@ -13,13 +13,13 @@ from food_calorie_estimation.pipelines.estimate_calories import estimate_calorie
 from food_calorie_estimation.pipelines.evaluate_calories import evaluate_calories
 from food_calorie_estimation.pipelines.evaluate_photo import evaluate_photo
 from food_calorie_estimation.pipelines.evaluate_portion import evaluate_portion
-from food_calorie_estimation.pipelines.extract_features import extract_features
+from food_calorie_estimation.pipelines.extract_features import extract_features, portion_settings
 from food_calorie_estimation.pipelines.generate_figures import generate_figures
 from food_calorie_estimation.pipelines.predict_image import predict_image
 from food_calorie_estimation.pipelines.predict_portion import predict_portion
 from food_calorie_estimation.pipelines.prepare_data import prepare_data
 from food_calorie_estimation.pipelines.train_detector import train_detector
-from food_calorie_estimation.pipelines.train_portion import train_portion
+from food_calorie_estimation.pipelines.train_portion import audit_splits, train_portion
 from food_calorie_estimation.pipelines.train_vision import train_vision
 
 _PORTION_ARTIFACT = Path("artifacts/models/portion-model.json")
@@ -42,11 +42,15 @@ def _add_portion_commands(subparsers: "argparse._SubParsersAction[argparse.Argum
     features = subparsers.add_parser("extract-features", help="embed food crops and frames with the frozen backbone")
     fit = subparsers.add_parser("fit-portion", help="fit the class + portion-mass model on cached embeddings")
     evaluate = subparsers.add_parser("evaluate-portion", help="evaluate the frozen portion model on the test split")
-    for parser in (features, fit, evaluate):
+    audit = subparsers.add_parser("audit-splits", help="verify split isolation without loading a model")
+    audit.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
+    for parser in (features, fit, evaluate, audit):
         parser.add_argument("--data", type=Path, default=Path("configs/data.yaml"))
         parser.add_argument("--model", type=Path, default=Path("configs/model.yaml"))
     features.add_argument("--batch-size", type=int, default=32)
-    evaluate.add_argument("--skip-cross-validation", action="store_true", help="score the test splits only")
+    cv = evaluate.add_mutually_exclusive_group()
+    cv.add_argument("--research-all-cv", action="store_true", help="include locked test portions in research CV")
+    cv.add_argument("--skip-cross-validation", action="store_true", help="score the test splits only")
     for parser in (fit, evaluate):
         parser.add_argument("--experiment", type=Path, default=Path("configs/experiment.yaml"))
         parser.add_argument("--artifact", type=Path, default=_PORTION_ARTIFACT)
@@ -109,7 +113,14 @@ def _run_portion_command(args: argparse.Namespace) -> bool:
             args.output.write_text(f"{rendered}\n", encoding="utf-8")
         print(rendered)
         return True
-    if args.command not in {"extract-features", "fit-portion", "evaluate-portion", "fit-detector", "evaluate-photo"}:
+    if args.command not in {
+        "audit-splits",
+        "extract-features",
+        "fit-portion",
+        "evaluate-portion",
+        "fit-detector",
+        "evaluate-photo",
+    }:
         return False
     data_config = load_yaml_config(args.data, DataConfig)
     if args.command == "evaluate-photo":
@@ -125,6 +136,17 @@ def _run_portion_command(args: argparse.Namespace) -> bool:
         print(f"Feature store: {path}")
         return True
     experiment = load_yaml_config(args.experiment, ExperimentConfig)
+    if args.command == "audit-splits":
+
+        try:
+            print(
+                json.dumps(
+                    audit_splits(data_config, portion_settings(model_config), experiment.seed), indent=2, sort_keys=True
+                )
+            )
+        except (OSError, ValueError, KeyError) as error:
+            raise SystemExit(f"Cannot audit processed observations: {error}") from error
+        return True
     if args.command == "fit-detector":
         train_detector(
             data_config, model_config, experiment.seed, args.artifact, args.metrics, rebuild_cache=args.rebuild_cache
@@ -145,6 +167,7 @@ def _run_portion_command(args: argparse.Namespace) -> bool:
         args.predictions,
         args.output,
         cross_validation=not args.skip_cross_validation,
+        all_data_cv=args.research_all_cv,
     )
     print(f"Held-out portion metrics: {args.output}")
     return True
