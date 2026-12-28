@@ -47,3 +47,39 @@ def test_audit_and_folds_exclude_shared_images_without_reassigning_rows(tmp_path
         np.testing.assert_array_equal(visits, np.ones(len(rows)) if all_data else plan.fitted)
     with pytest.raises(ValueError, match="MLS006"):
         plan.fold(np.zeros(len(rows), int), 0)
+
+
+def test_prepare_and_cli_audit_agree_without_feature_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import sys
+
+    from food_calorie_estimation.cli import main
+    from food_calorie_estimation.data.ingest import AuditReport
+    from food_calorie_estimation.pipelines.prepare_data import prepare_data
+
+    data, model, experiment = _configs(tmp_path)
+    assert model.portion_model
+    _write_dataset(tmp_path, data, model)
+    observations = pd.read_parquet(data.processed_path)
+    model.portion_model.features_path.unlink()
+    monkeypatch.setattr(
+        "food_calorie_estimation.pipelines.prepare_data.build_observations", lambda _: (observations, AuditReport())
+    )
+    report = tmp_path / "audit.json"
+    prepare_data(data, experiment, report, tmp_path / "split.csv")
+    args = ["food-calorie", "audit-splits"]
+    for name, value in (("data", data), ("model", model), ("experiment", experiment)):
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(value.model_dump_json())
+        args.extend([f"--{name}", str(path)])
+    monkeypatch.setattr(sys, "argv", args)
+    main()
+    audit = json.loads(capsys.readouterr().out)
+    assert audit["shared_fit_test_images"] == 0
+    assert audit["raw_shared_images"] == json.loads(report.read_text())["holdout_isolation"]["raw_shared_images"]
+    broken = pd.read_parquet(data.processed_path)
+    broken.loc[broken.split == "train", "group_id"] = broken.loc[broken.split == "test", "group_id"].iloc[0]
+    broken.to_parquet(data.processed_path, index=False)
+    with pytest.raises(SystemExit, match="MLS002"):
+        main()

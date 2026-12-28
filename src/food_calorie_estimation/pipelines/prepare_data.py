@@ -7,7 +7,9 @@ from food_calorie_estimation.config import DataConfig, ExperimentConfig
 from food_calorie_estimation.data.food101 import build_food101_observations
 from food_calorie_estimation.data.fpb import build_fpb_observations, recognition_splits
 from food_calorie_estimation.data.ingest import build_observations, load_energy_density
+from food_calorie_estimation.data.isolation import split_plan
 from food_calorie_estimation.data.split import assign_group_safe_splits
+from food_calorie_estimation.pipelines.extract_features import load_labelled_observations, load_recognition_observations
 
 
 def prepare_data(
@@ -37,6 +39,10 @@ def prepare_data(
         audit["fpb"] = _prepare_fpb(config, experiment, split_path.with_name(f"fpb-{split_path.name}"))
     if config.food101 is not None:
         audit["food101"] = _prepare_food101(config, experiment)
+    if labelled.any() or config.fpb is not None:
+        audit["holdout_isolation"] = split_plan(
+            load_labelled_observations(config), load_recognition_observations(config), ("train", "validation")
+        ).audit()
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     audit_path.write_text(json.dumps(audit, indent=2, sort_keys=True), encoding="utf-8")
 

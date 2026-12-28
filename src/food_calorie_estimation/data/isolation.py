@@ -67,7 +67,11 @@ class SplitPlan:
         return safe[: self.weighed], held, safe[self.weighed :] if self.recognition_fit is not None else None
 
     def fingerprint(self) -> str:
-        records = sorted(self.rows.assign(fitted=self.fit.tolist()).itertuples(index=False, name=None))
+        records = sorted(
+            self.rows.assign(weighed=self.rows.index < self.weighed, fitted=self.fit.tolist()).itertuples(
+                index=False, name=None
+            )
+        )
         return hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()
 
     def audit(self) -> dict[str, object]:
@@ -112,6 +116,10 @@ class SplitPlan:
 
 def split_plan(observations: pd.DataFrame, recognition: pd.DataFrame | None, fit_splits: Sequence[str]) -> SplitPlan:
     columns = ["sample_id", "source_dataset", "group_id", "image_sha256", "food_class"]
+    if not set(columns + ["split"]).issubset(observations) or (
+        recognition is not None and len(recognition) and not set(columns + ["recognition_split"]).issubset(recognition)
+    ):
+        raise ValueError("MLS001: missing split columns; run prepare-data")
     parts = [observations[columns + ["split"]]]
     if recognition is not None and len(recognition):
         parts.append(recognition[columns + ["recognition_split"]].rename(columns={"recognition_split": "split"}))
@@ -119,7 +127,7 @@ def split_plan(observations: pd.DataFrame, recognition: pd.DataFrame | None, fit
     if (
         rows.isna().any().any()
         or rows.sample_id.duplicated().any()
-        or not rows.image_sha256.str.fullmatch("[0-9a-f]{64}").all()
+        or not rows.image_sha256.astype("string").str.fullmatch("[0-9a-f]{64}").all()
     ):
         raise ValueError("MLS001: missing split identity, invalid SHA-256 or duplicate sample; run prepare-data")
     if not rows.split.isin(["train", "validation", "test"]).all() or not set(fit_splits) <= {"train", "validation"}:
@@ -138,7 +146,8 @@ def protocol_status(metadata: Mapping[str, Any], fingerprint: str) -> str:
     if not any(key in metadata for key in ("split_protocol_version", "split_protocol", "split_fingerprint")):
         return "legacy_unverified"
     if (
-        metadata.get("split_protocol_version") != 1
+        type(metadata.get("split_protocol_version")) is not int
+        or metadata.get("split_protocol_version") != 1
         or metadata.get("split_protocol") != "grouped_with_image_exclusion"
         or metadata.get("split_fingerprint") != fingerprint
     ):
