@@ -54,12 +54,15 @@ def _write_images(tmp_path: Path, data: DataConfig, model: ModelConfig) -> None:
 
     observations = pd.read_parquet(data.processed_path)
     observations["image_path"] = [str(tmp_path / name) for name in observations.image_path]
+    # Render a 50 px coin with slight perspective variation in the side views.
+    observations["coin_ymax"] = observations.coin_ymin + np.where(observations.index % 3 == 0, 50, 48)
     for row in observations.itertuples():
         image = Image.new("RGB", (int(row.image_width), int(row.image_height)), (120, 120, 120))
         draw = ImageDraw.Draw(image)
         draw.rectangle((row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax), fill=_COLOURS[row.food_class])
         draw.rectangle((row.coin_xmin, row.coin_ymin, row.coin_xmax, row.coin_ymax), fill=(40, 40, 220))
-        image.putpixel((0, 0), (int(row.Index), 120, 120))
+        # Keep file identities distinct without changing the resized patch colours.
+        image.putpixel((int(row.Index), 0), (121, 120, 120))
         image.save(row.image_path, format="PNG")
     observations["image_sha256"] = observations.image_path.map(
         lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
