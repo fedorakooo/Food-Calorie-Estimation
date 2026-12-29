@@ -165,10 +165,13 @@ def _add_coinless_source(tmp_path: Path, data: DataConfig, model: ModelConfig) -
     with np.load(model.portion_model.features_path) as stored:
         original = stored["crop_embeddings"]
     new = np.array(embeddings, dtype=np.float32)
-    _write_features(model, pd.concat([pd.read_parquet(data.processed_path), extra]), np.concatenate([original, new]))
-    return data.model_copy(update={"fpb": fpb})
+    data = data.model_copy(update={"fpb": fpb})
+    observations = extract_features_module.load_labelled_observations(data)
+    _write_features(model, observations, np.concatenate([original, new]))
+    return data
 
 
+@pytest.mark.filterwarnings("error::FutureWarning")
 def test_portion_pipeline_reports_every_data_source(tmp_path: Path) -> None:
     data, model, experiment = _configs(tmp_path)
     _write_dataset(tmp_path, data, model)
