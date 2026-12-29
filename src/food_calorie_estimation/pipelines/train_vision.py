@@ -65,9 +65,7 @@ def train_vision(
     if train.empty or validation.empty:
         raise ValueError("processed observations require non-empty train and validation splits")
     settings = model_config.classifier
-    classifier = CentroidClassifier.fit(
-        train.image_path.tolist(), train.food_class.tolist(), settings.input_size
-    )
+    classifier = CentroidClassifier.fit(train.image_path.tolist(), train.food_class.tolist(), settings.input_size)
     label_index = {label: index for index, label in enumerate(classifier.labels)}
     validation_logits = classifier.logits_for_paths(validation.image_path.tolist())
     validation_targets = validation.food_class.map(label_index).to_numpy()
@@ -77,8 +75,7 @@ def train_vision(
     all_logits = classifier.logits_for_paths(observations.image_path.tolist())
     raw = softmax(all_logits)
     calibrated = softmax(all_logits, temperature)
-    # The fitted baseline has an identical source/canonical label space, but keep
-    # alignment in the pipeline so a future external adapter cannot discard mass.
+    # Keep the unknown-class column even when source and canonical labels match.
     labels, raw = align_probabilities(classifier.labels, raw, classifier.labels)
     _, calibrated = align_probabilities(classifier.labels, calibrated, classifier.labels)
     aligned_logits = np.column_stack([all_logits, np.full(len(all_logits), -np.inf)])
