@@ -80,12 +80,10 @@ def test_build_food101_observations_samples_aliases_and_marks_rows_class_only(tm
     assert len(test) == 3 and set(test.source_split) == {"test"}
     assert set(observations.loc[observations.source_split.eq("train"), "recognition_split"]) <= {"train", "validation"}
     assert not observations.has_portion_label.any() and observations.portion_mass_g.isna().all()
-    # The whole photo is the food box.
     assert (observations.bbox_xmax == observations.image_width).all()
     assert observations.n_food_objects.eq(1).all()
     assert observations.loc[observations.food_class.eq("doughnut"), "raw_label"].eq("donuts").all()
     assert observations.sample_id.is_unique and observations.group_id.is_unique
-    # A second run reuses the written files and yields the same table.
     again, _ = build_food101_observations(config, {"doughnut": 434.0}, seed=7)
     assert again.sample_id.tolist() == observations.sample_id.tolist()
 

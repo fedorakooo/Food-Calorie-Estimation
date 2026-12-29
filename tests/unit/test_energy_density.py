@@ -33,7 +33,7 @@ classes:
         _TABLE.replace("test", "' '"),
     ],
 )
-def test_bad_tables_fail(tmp_path: Path, text: str) -> None:
+def test_snapshot_rejects_invalid_density_tables(tmp_path: Path, text: str) -> None:
     path = tmp_path / "density.yaml"
     path.write_text(text)
     with pytest.raises(ValueError, match="MLD001"):
@@ -41,7 +41,7 @@ def test_bad_tables_fail(tmp_path: Path, text: str) -> None:
 
 
 @pytest.mark.parametrize("cv", [1, -0.01, float("nan"), float("inf")])
-def test_bad_cv_fails(tmp_path: Path, cv: float) -> None:
+def test_snapshot_rejects_invalid_approximate_cv(tmp_path: Path, cv: float) -> None:
     path = tmp_path / "density.yaml"
     path.write_text(_TABLE)
     with pytest.raises(ValueError, match="MLD002"):
@@ -103,7 +103,7 @@ def test_scalar_legacy_cv_and_fingerprint_validation() -> None:
 @pytest.mark.parametrize(
     ("column", "value"), [("is_eligible", False), ("calories_per_100g", 129), ("calories_kcal", 12)]
 )
-def test_observation_drift(tmp_path: Path, column: str, value: int | bool) -> None:
+def test_validation_rejects_observation_drift(tmp_path: Path, column: str, value: int | bool) -> None:
     path = tmp_path / "density.yaml"
     path.write_text(_TABLE)
     snapshot = load_energy_density_snapshot(path, 0.05, 0.25)

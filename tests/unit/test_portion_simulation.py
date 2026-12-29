@@ -99,7 +99,7 @@ def test_zero_energy_density_and_a_wider_spread_for_approximate_classes() -> Non
         seed=3,
     )
 
-    assert np.allclose(result.calories_kcal[0], 0.0)  # water-like foods carry no calories
+    assert np.allclose(result.calories_kcal[0], 0.0)
     bread = result.calories_kcal[1]
     assert bread.mean() == pytest.approx(500.0, rel=0.02)
     assert bread.std() / bread.mean() == pytest.approx(0.25, rel=0.05)

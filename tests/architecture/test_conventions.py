@@ -20,7 +20,7 @@ def run_checker(*paths: Path) -> subprocess.CompletedProcess[str]:
         ("model.py", "x = 0\n# === Metrics ===", "CONV003"),
     ],
 )
-def test_violation(tmp_path: Path, filename: str, source: str, rule: str) -> None:
+def test_violation_reports_rule_and_line(tmp_path: Path, filename: str, source: str, rule: str) -> None:
     path = tmp_path / filename
     path.write_text(source, encoding="utf-8")
     result = run_checker(path)
@@ -39,7 +39,7 @@ def test_violation(tmp_path: Path, filename: str, source: str, rule: str) -> Non
         ("model.py", 'divider = "# --------"\nlabel = """\n# === Metrics ===\n"""'),
     ],
 )
-def test_allowed_source(tmp_path: Path, filename: str, source: str) -> None:
+def test_allowed_source_passes_without_output(tmp_path: Path, filename: str, source: str) -> None:
     path = tmp_path / filename
     path.write_text(source, encoding="utf-8")
     result = run_checker(tmp_path)
