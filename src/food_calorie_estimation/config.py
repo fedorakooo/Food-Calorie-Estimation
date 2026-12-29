@@ -41,7 +41,7 @@ class Food101SourceConfig(StrictConfig):
     revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     processed_path: Path
     images_dir: Path
-    # Shard paths relative to `raw_root`: Food-101 train shards feed train/validation, its test shards our test.
+    # Shard paths are relative to raw_root.
     train_shards: tuple[str, ...] = Field(min_length=1)
     test_shards: tuple[str, ...] = Field(min_length=1)
     max_train_images_per_class: int = Field(ge=2)
@@ -110,7 +110,7 @@ class PortionModelSettings(StrictConfig):
     fit_splits: tuple[Literal["train", "validation"], ...] = Field(min_length=1)
     # Shrinkage of class-specific mass residuals towards the pooled ones, in source groups.
     class_residual_prior_groups: float = Field(ge=0)
-    # Weighed source whose image mass regressor weighs classes that were never weighed (recognition-only).
+    # Fallback source for classes without weighed training rows in per_source mode.
     unweighed_class_mass_source: str | None = None
     # `per_source`: one image mass regressor per weighed source, blended by class probability.
     # `shared`: a single regressor fitted on every weighed row; the source is a training detail only.

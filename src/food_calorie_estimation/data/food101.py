@@ -15,7 +15,7 @@ from food_calorie_estimation.config import Food101SourceConfig
 
 SOURCE_NAME = "food101"
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-# Food-101 train split -> our train/validation (both fitted); Food-101 test split -> our test.
+# Target the 70:15 train-to-validation ratio within the official training split.
 _VALIDATION_SHARE = 0.15 / 0.85
 
 
@@ -53,10 +53,7 @@ def _shard_labels(path: Path) -> np.ndarray:
 
 
 def materialize_images(config: Food101SourceConfig, seed: int) -> list[tuple[Path, str, int]]:
-    """Write a per-class sample of each shard's JPEG bytes to disk once; return (path, source split, label).
-
-    Files already on disk are kept, so a repeated run only re-reads the label columns.
-    """
+    """Write sampled JPEGs or verify existing bytes and return (path, source split, label) for each image."""
 
     import pyarrow.parquet as pq
 
@@ -101,7 +98,7 @@ def _image_metadata(image_path: Path) -> tuple[int, int, str]:
 
 
 def recognition_split(source_split: str, key: str, seed: int) -> str:
-    """Food-101 test stays test; Food-101 train goes to train or validation by a seeded hash of the key."""
+    """Keep the official test split intact and split training images by a seeded hash of the key."""
 
     if source_split == "test":
         return "test"

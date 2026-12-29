@@ -12,7 +12,7 @@ def negative_log_likelihood(logits: np.ndarray, target_indices: np.ndarray, temp
 
 
 def fit_temperature(logits: np.ndarray, target_indices: np.ndarray) -> float:
-    """Choose a frozen temperature solely by validation negative log likelihood."""
+    """Minimize negative log likelihood on validation or out-of-fold logits."""
 
     if len(logits) == 0:
         raise ValueError("validation logits cannot be empty")
