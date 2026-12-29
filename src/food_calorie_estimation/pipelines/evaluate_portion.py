@@ -329,12 +329,7 @@ def _add_reported(
     energy_density: dict[str, float],
     always: bool = False,
 ) -> float:
-    """Add the subset of `name` that predict-portion would report, and return its share.
-
-    predict-portion gives no calories when the most probable class has no energy density,
-    because the remaining probability would be spread over unrelated foods. Scoring only
-    the reported rows shows the accuracy a caller actually receives.
-    """
+    """Return the fraction of predictions whose top class has a known density and optionally record that subset."""
 
     reported = summaries[name].predicted_class.isin(list(energy_density)).to_numpy()
     if reported.any() and (always or not reported.all()):
@@ -545,10 +540,7 @@ def cross_validate(
 
 
 def recognition_metrics(model: PortionModel, dataset: PortionDataset, split: str = "test") -> dict[str, object]:
-    """Classification on classifier-only rows of one split, per source and mode (no mass is known there).
-
-    Accuracy counts the exact class among all labels; `top5_accuracy` whether it is among the five likeliest.
-    """
+    """Report classification metrics and top-5 accuracy on unweighed rows by source and mode."""
 
     recognition = dataset.recognition
     if recognition is None:
@@ -588,7 +580,7 @@ def evaluate_portion(
     cross_validation: bool = True,
     all_data_cv: bool = False,
 ) -> None:
-    """Evaluate the frozen portion model once on the locked test split of every source, then cross-validate."""
+    """Score the frozen model on each available locked test split and optionally run grouped cross-validation."""
 
     settings = portion_settings(model_config)
     model = PortionModel.load(artifact_path)

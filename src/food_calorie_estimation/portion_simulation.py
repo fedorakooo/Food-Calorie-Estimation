@@ -11,7 +11,7 @@ from food_calorie_estimation.portion_model import ResidualPool
 
 @dataclass(frozen=True)
 class PortionSimulation:
-    """Monte Carlo draws for a batch of food items plus a variance attribution per item."""
+    """Draws have shape (items, simulations) and variance shares follow VARIANCE_COMPONENTS."""
 
     calories_kcal: np.ndarray
     mass_g: np.ndarray
@@ -65,11 +65,11 @@ def simulate_portion_calories(
     seed: int,
     row_keys: tuple[str, ...] | None = None,
 ) -> PortionSimulation:
-    """Draw calories = mass x energy density with class, mass and density uncertainty.
+    """Simulate calories from mass in grams and energy density in kcal per 100 g.
 
-    Per draw: class ~ calibrated probabilities renormalized over classes that have an
-    energy density; log mass = image-conditional mean + a held-out residual resampled
-    for that class; density ~ mean-preserving lognormal around the class value.
+    Sample classes from calibrated probabilities renormalized over classes with a known density.
+    Add a class-aware held-out residual to predicted log mass and apply mean-preserving
+    lognormal noise to the class density.
     """
 
     values = np.asarray(probabilities, dtype=float)

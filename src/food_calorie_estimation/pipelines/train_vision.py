@@ -75,8 +75,7 @@ def train_vision(
     all_logits = classifier.logits_for_paths(observations.image_path.tolist())
     raw = softmax(all_logits)
     calibrated = softmax(all_logits, temperature)
-    # The fitted baseline has an identical source/canonical label space, but keep
-    # alignment in the pipeline so a future external adapter cannot discard mass.
+    # Keep the unknown-class column even when source and canonical labels match.
     labels, raw = align_probabilities(classifier.labels, raw, classifier.labels)
     _, calibrated = align_probabilities(classifier.labels, calibrated, classifier.labels)
     aligned_logits = np.column_stack([all_logits, np.full(len(all_logits), -np.inf)])

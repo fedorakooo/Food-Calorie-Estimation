@@ -55,7 +55,7 @@ def _as_box(values: np.ndarray) -> Box:
 def _error_summary(
     predicted: np.ndarray, actual: np.ndarray, groups: np.ndarray | None = None, seed: int = 0
 ) -> dict[str, object]:
-    """Absolute and relative error of a quantity; zero-valued truths are left out of the relative error."""
+    """Compute relative errors only for positive ground-truth values."""
 
     if not len(actual):
         return {"n": 0}
