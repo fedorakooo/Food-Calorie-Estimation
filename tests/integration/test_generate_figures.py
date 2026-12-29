@@ -1,13 +1,19 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
+import pytest
+from matplotlib.figure import Figure
 
 from food_calorie_estimation.config import DataConfig
 from food_calorie_estimation.pipelines.generate_figures import generate_figures
 
 
-def test_generate_figures_writes_complete_diagnostic_set(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("interval_level", "expected_label"), [(0.9, "90%"), (0.875, "87.5%")])
+def test_generate_figures_writes_complete_diagnostic_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interval_level: float, expected_label: str
+) -> None:
     observations_path = tmp_path / "observations.parquet"
     probabilities_path = tmp_path / "probabilities.parquet"
     predictions_path = tmp_path / "predictions.parquet"
@@ -55,7 +61,7 @@ def test_generate_figures_writes_complete_diagnostic_set(tmp_path: Path) -> None
     metrics_path.write_text(
         json.dumps(
             {
-                "interval_level": 0.9,
+                "interval_level": interval_level,
                 "models": {"M2": {"interval_coverage": 0.5}, "M3": {"interval_coverage": 1.0}},
                 "diagnostics": {
                     "M2_pit_histogram": {"bin_edges": [index / 10 for index in range(11)], "counts": [0] * 10},
@@ -76,7 +82,17 @@ def test_generate_figures_writes_complete_diagnostic_set(tmp_path: Path) -> None
         minimum_class_size=2,
     )
 
+    savefig = Figure.savefig
+    interval_labels = []
+
+    def capture_label(figure: Figure, path: Path, **kwargs: Any) -> None:
+        if path.name == "test-confidence-diagnostics.png":
+            interval_labels.append(figure.axes[1].get_ylabel())
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture_label)
     generated = generate_figures(data_config, probabilities_path, predictions_path, metrics_path, output_dir)
 
     assert len(generated) == 8
     assert all(path.is_file() and path.stat().st_size > 0 for path in generated)
+    assert interval_labels == [f"{expected_label} interval width (kcal)"]

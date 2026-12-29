@@ -153,12 +153,13 @@ def generate_figures(
     )
     _save(figure, output_dir / _FIGURE_NAMES[4])
 
+    interval_percent = 100 * float(metrics["interval_level"])
     model_metrics = metrics["models"]
     interval_models = [name for name in ("M2", "M3") if "interval_coverage" in model_metrics[name]]
     coverage = [100 * float(model_metrics[name]["interval_coverage"]) for name in interval_models]
     figure, axis = plt.subplots(figsize=(6, 5))
     bars = axis.bar(interval_models, coverage, color=["#DD8452", "#4472C4"][: len(interval_models)])
-    axis.axhline(100 * float(metrics["interval_level"]), color="#666666", linestyle="--", label="Nominal")
+    axis.axhline(interval_percent, color="#666666", linestyle="--", label="Nominal")
     axis.bar_label(bars, labels=[f"{value:.1f}%" for value in coverage])
     axis.set(title="Test prediction-interval coverage", xlabel="Model", ylabel="Coverage (%)", ylim=(0, 105))
     axis.legend()
@@ -169,7 +170,11 @@ def generate_figures(
     axes[0].scatter(mixture.predicted_class_probability, np.abs(residual), alpha=0.65, s=18, color="#4472C4")
     axes[0].set(xlabel="Top-class probability", ylabel="Absolute error (kcal)", title="Confidence vs error")
     axes[1].scatter(mixture.prediction_entropy, width, alpha=0.65, s=18, color="#55A868")
-    axes[1].set(xlabel="Prediction entropy", ylabel="90% interval width (kcal)", title="Entropy vs interval width")
+    axes[1].set(
+        xlabel="Prediction entropy",
+        ylabel=f"{interval_percent:g}% interval width (kcal)",
+        title="Entropy vs interval width",
+    )
     figure.suptitle(f"M3 test uncertainty diagnostics (n={len(mixture)})")
     _save(figure, output_dir / _FIGURE_NAMES[6])
 
