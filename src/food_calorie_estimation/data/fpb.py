@@ -37,13 +37,11 @@ def read_yolo_labels(path: Path) -> list[YoloItem]:
 
 
 def portion_group(food_class: str, grams: float | None, fallback: str) -> str:
-    """Name the physical portion behind one food item.
+    """Group weighed portions by (class, grams) to prevent leakage across frames.
 
-    FPB file names do not identify the portion reliably, but every frame of one weighed
-    dish carries the same (class, grams) pair, also when the dish reappears inside a
-    multi-dish set. That pair is therefore the leakage unit. Two portions of one class
-    that weigh exactly the same share a group, which only makes splits more conservative.
-    Items without a measured weight have a per-image id and can train only the classifier.
+    FPB filenames cannot reliably identify a dish when it reappears in a multi-dish set.
+    Grouping distinct portions of equal class and weight is conservative. Unweighed
+    items use per-image IDs and can train only the classifier.
     """
 
     if grams is None:
@@ -52,15 +50,11 @@ def portion_group(food_class: str, grams: float | None, fallback: str) -> str:
 
 
 def recognition_splits(observations: pd.DataFrame) -> pd.Series:
-    """Split for items with a box but no measured weight, which train the classifier only.
+    """Assign unweighed items to recognition splits without exposing protected frames.
 
-    Such an item has no portion id, but it sits in a frame next to weighed portions whose
-    split is locked. It inherits that split when the frame's weighed items agree; frames
-    that mix splits are dropped, so a test frame never trains the classifier. A frame
-    without any weighed item may still show a weighed dish photographed without its label,
-    so it inherits the split of weighed portions of the same class in the same scene
-    (file-name prefix up to the portion size), is dropped if they disagree, and goes to
-    train only when the scene has no weighed portion of that class.
+    Use the split of weighed items in the frame, falling back to the same class in
+    the same scene because a dish can reappear without its weight label. Conflicting
+    splits leave the item unassigned. With no match, default to training.
     """
 
     required = {"image_path", "split", "has_portion_label", "bbox_xmin", "food_class"}

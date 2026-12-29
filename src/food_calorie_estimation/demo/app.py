@@ -109,7 +109,7 @@ def _pick_cases(
     multi_item: int = 0,
     seed: int = 0,
 ) -> list[_Case]:
-    """Test-split photos of one source, one per label, with up to `multi_item` photos of several foods first."""
+    """Pick distinct test labels, optionally prioritising photos with multiple labels."""
 
     rows = observations[(observations["source_dataset"] == source) & (observations["split"] == "test")]
     if classes is not None:

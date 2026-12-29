@@ -100,7 +100,7 @@ class FrozenBackbone:
         return tokens.reshape(len(tokens), grid, grid, -1).astype(np.float32)
 
     def embed_crops(self, crops: Sequence[tuple[str | Path, Box | None]], batch_size: int = 32) -> np.ndarray:
-        """Embed (image path, box) crops, decoding every image once per consecutive run."""
+        """Reuse the decoded image for consecutive crops of the same path within each batch."""
 
         outputs: list[np.ndarray] = []
         for batch in _batched(list(crops), batch_size):

@@ -17,12 +17,11 @@ UNSCALED_FEATURES = ("log_width_fraction", "log_height_fraction", "log_aspect_ra
 
 
 def scaled_geometry(food_boxes: np.ndarray, coin_boxes: np.ndarray) -> np.ndarray:
-    """Return metric box features using the coin as a millimetres-per-pixel reference.
+    """Use the coin as a millimetres-per-pixel reference for (xmin, ymin, xmax, ymax) boxes in pixels.
 
-    Boxes are (xmin, ymin, xmax, ymax) in pixels. A tilted camera turns the round coin
-    into an ellipse whose major axis still spans the true diameter, so the longer coin
-    side sets the scale and the short/long ratio encodes the camera elevation
-    (about 1 for a top view, small for a side view). Rows without a coin are NaN.
+    The projected coin is an ellipse whose major axis spans the diameter. Its short-to-long
+    axis ratio indicates camera elevation (near 1 overhead, small from the side).
+    Without a valid coin, all features except log aspect ratio are NaN.
     """
 
     food = np.asarray(food_boxes, dtype=float).reshape(-1, 4)

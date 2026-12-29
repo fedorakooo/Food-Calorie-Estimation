@@ -13,14 +13,14 @@ from food_calorie_estimation.vision.embeddings import BackboneSpec, Box, FrozenB
 DETECTOR_CLASSES = ("food", "coin")
 # The head predicts on a grid twice as fine as the backbone's patch grid.
 UPSAMPLE = 2
-_PAD_COLOR = (124, 116, 104)  # ImageNet mean, i.e. zero after normalisation
+_PAD_COLOR = (124, 116, 104)  # Rounded ImageNet mean, near zero after normalisation.
 _MAX_CANDIDATES = 300
 _MAX_LOG_DISTANCE = 6.0
 
 
 @dataclass(frozen=True)
 class Detection:
-    """One detected object; the box is in pixels of the image passed to the detector."""
+    """Box coordinates are in pixels of the input image."""
 
     box: Box
     label: str
@@ -183,7 +183,7 @@ class FoodDetector:
         return logits.numpy(), distances.numpy()
 
     def detect(self, image: Image.Image) -> list[Detection]:
-        """Detect food items (best score first) and at most one coin."""
+        """Return food detections in descending score order and retain ties for the highest coin score."""
 
         tokens = self.backbone.patch_tokens([letterbox(image, self.input_size)])
         logits, distances = self.predict_maps(tokens)
