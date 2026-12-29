@@ -26,9 +26,7 @@ _PORTION_ARTIFACT = Path("artifacts/models/portion-model.json")
 _DETECTOR_ARTIFACT = Path("artifacts/models/food-detector.json")
 
 
-def _box(value: str) -> tuple[float, float, float, float]:
-    """Parse an `xmin,ymin,xmax,ymax` pixel box."""
-
+def _parse_pixel_box(value: str) -> tuple[float, float, float, float]:
     try:
         xmin, ymin, xmax, ymax = (float(part) for part in value.split(","))
     except ValueError as error:
@@ -84,8 +82,10 @@ def _add_portion_commands(subparsers: "argparse._SubParsersAction[argparse.Argum
     predict.add_argument("image", type=Path, nargs="+", help="one image, or several views of one food item")
     predict.add_argument("--artifact", type=Path, default=_PORTION_ARTIFACT)
     predict.add_argument("--annotation", type=Path, nargs="+", help="VOC XML per image (food boxes and the coin)")
-    predict.add_argument("--food-box", type=_box, action="append", help="xmin,ymin,xmax,ymax; repeat per food item")
-    predict.add_argument("--coin-box", type=_box, help="xmin,ymin,xmax,ymax of the one-yuan reference coin")
+    predict.add_argument(
+        "--food-box", type=_parse_pixel_box, action="append", help="xmin,ymin,xmax,ymax; repeat per food item"
+    )
+    predict.add_argument("--coin-box", type=_parse_pixel_box, help="xmin,ymin,xmax,ymax of the one-yuan reference coin")
     predict.add_argument("--simulations", type=int, default=10_000)
     predict.add_argument("--interval", type=float, default=0.90)
     predict.add_argument("--seed", type=int, default=42)
