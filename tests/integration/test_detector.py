@@ -22,7 +22,7 @@ _PATCH = 7
 
 
 class _PatchBackbone(_FakeBackbone):
-    """Fake frozen network whose patch tokens are the mean colour of every patch."""
+    """Use centred mean RGB values as patch tokens."""
 
     patch_size = _PATCH
     hidden_size = 3

@@ -60,7 +60,6 @@ def test_portion_pipeline_trains_evaluates_and_predicts(tmp_path: Path) -> None:
     assert sum(test["portion_scaled_mean_variance_shares"].values()) == pytest.approx(1.0)
     predictions = pd.read_parquet(tmp_path / "predictions.parquet")
     assert set(predictions.model_name) >= {"class_prior", "portion_scaled", "portion_box", "portion_image"}
-    # Averaging views of one portion cannot be scored on more rows than there are frames.
     pair = test["calories_kcal"]["portion_scaled_pair"]
     assert pair["rows"] < scaled["rows"]
     assert test["calories_kcal"]["portion_scaled_all_frames"]["rows"] == 6
@@ -73,7 +72,6 @@ def test_predict_portion_uses_the_best_available_mode_and_is_seeded(tmp_path: Pa
     artifact = tmp_path / "portion.json"
     train_portion(data, model, experiment, artifact, tmp_path / "probabilities.parquet", tmp_path / "validation.json")
     data.energy_density_path.unlink()
-    # The fake backbone emits 6 colour statistics, matching the synthetic embedding width.
     image_path = tmp_path / "meal.png"
     Image.new("RGB", (800, 600), color=(200, 40, 40)).save(image_path)
     assert model.portion_model is not None
@@ -209,7 +207,7 @@ def test_portion_pipeline_reports_every_data_source(tmp_path: Path) -> None:
     assert "portion_scaled_pair" in metrics["grouped_cross_validation"]["calories_kcal"]
 
 
-def test_shared_mass_head_fits_one_regressor_for_every_source(tmp_path: Path) -> None:
+def test_shared_mass_head_uses_one_regressor_across_sources(tmp_path: Path) -> None:
     data, model, experiment = _configs(tmp_path)
     _write_dataset(tmp_path, data, model)
     data = _add_coinless_source(tmp_path, data, model)
@@ -290,7 +288,7 @@ def test_extract_features_resumes_and_skips_whole_frames_of_multi_item_images(
 
 
 class _SushiBackbone(_FakeBackbone):
-    """Embeds every crop where the synthetic classifier-only class lives."""
+    """Map each crop to the centre of the synthetic sushi class."""
 
     def embed(self, images: list[Image.Image]) -> np.ndarray:
         return np.full((len(images), _EMBEDDING_SIZE), -8.0, dtype=np.float32)

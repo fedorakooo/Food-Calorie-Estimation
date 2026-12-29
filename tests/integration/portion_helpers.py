@@ -16,7 +16,7 @@ _EMBEDDING_SIZE = 6
 
 
 class _FakeBackbone:
-    """Stands in for the frozen network: embeds a crop as colour statistics."""
+    """Use six features per crop for the RGB channel means and standard deviations."""
 
     def __init__(self, spec: BackboneSpec) -> None:
         self.spec = spec

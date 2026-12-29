@@ -32,8 +32,7 @@ def test_validate_repository_config(kind: str) -> None:
     assert f"Valid {kind} configuration: {path}" in result.stdout
 
 
-def test_repository_energy_density() -> None:
-    # Energy density has its own loader and is not a validate-config kind.
+def test_repository_energy_density_loads() -> None:
     assert load_energy_density(Path("configs/energy_density.yaml"))
 
 
