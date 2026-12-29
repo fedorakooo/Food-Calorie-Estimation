@@ -62,8 +62,6 @@ class RecognitionRows:
 
 @dataclass(frozen=True)
 class PortionDataset:
-    """Labelled food items with per-mode embeddings, geometry and usability masks."""
-
     observations: pd.DataFrame
     labels: tuple[str, ...]
     targets: np.ndarray
@@ -159,11 +157,7 @@ def load_portion_dataset(
 
 
 def class_domains(dataset: PortionDataset, fit: np.ndarray, unweighed_source: str | None = None) -> np.ndarray:
-    """Index of the data source that contributes most weighed rows to each class.
-
-    A class without any weighed row is weighed by the regressor of `unweighed_source`;
-    without one such classes get -1, which fitting rejects.
-    """
+    """Return the source index with the most weighed rows per class, or the fallback index (-1 if unset)."""
 
     names = sorted(set(dataset.sources[fit].tolist()))
     counts = np.zeros((len(dataset.labels), len(names)), dtype=int)
@@ -178,14 +172,14 @@ def class_domains(dataset: PortionDataset, fit: np.ndarray, unweighed_source: st
 
 
 def unweighed_classes(dataset: PortionDataset, fit: np.ndarray) -> list[str]:
-    """Classes known from photos only: no weighed portion is fitted."""
+    """Return classes with no measured mass in the fitted rows."""
 
     weighed = np.bincount(dataset.targets[fit], minlength=len(dataset.labels)) > 0
     return [label for label, flag in zip(dataset.labels, weighed, strict=True) if not flag]
 
 
 def classifier_rows(dataset: PortionDataset, mode: str, chosen: np.ndarray | None) -> ClassifierRows | None:
-    """The classifier-only rows usable by `mode` among `chosen` (None when there are none)."""
+    """Select classifier-only rows usable in this mode."""
 
     if dataset.recognition is None or chosen is None:
         return None
@@ -212,11 +206,11 @@ def fit_portion_model(
     unweighed_source: str | None = None,
     shared_mass_head: bool = False,
 ) -> tuple[PortionModel, dict[str, dict[str, object]]]:
-    """Fit the requested modes on the `fit` rows and report cross-fitted (out-of-fold) diagnostics.
+    """Fit each mode on weighed rows and report out-of-fold diagnostics.
 
-    `recognition_fit` selects classifier-only rows; they join every mode that can use them.
-    Classes never weighed are weighed from the image by the regressor of `unweighed_source`,
-    or by the single regressor of all sources when `shared_mass_head` is set.
+    Eligible recognition rows train only the classifier.
+    Per-source mode assigns classes without weighed rows to `unweighed_source`
+    for probability-weighted blending. Shared mode fits one mass regressor per mode.
     """
 
     fitted_modes = {}
@@ -278,7 +272,6 @@ def fit_portion_model(
             },
         }
         if oof.leave_class_out_log_mass is not None:
-            # How well this regressor weighs a dish it never saw on a scale (classes held out as wholes).
             diagnostics[mode]["leave_class_out_by_source"] = _leave_class_out_summary(dataset, oof)
         if extra is not None and oof.extra_oof_logits is not None and dataset.recognition is not None:
             assert recognition_fit is not None
@@ -294,7 +287,7 @@ def fit_portion_model(
 
 
 def _leave_class_out_summary(dataset: PortionDataset, oof: FitDiagnostics) -> dict[str, dict[str, float]]:
-    """Mass error per source when the row's class was held out of the regressor, next to the usual error."""
+    """Compare mass errors by source with and without the target class in regressor training."""
 
     assert oof.leave_class_out_log_mass is not None
     sources = dataset.sources[oof.rows]
@@ -395,7 +388,6 @@ def train_portion(
         "source_dataset": data_config.dataset_name,
         "source_datasets": sorted(set(dataset.sources.tolist())),
         "classifier_only_source_datasets": recognition_sources,
-        # Weighed from the image by the regressor of `unweighed_mass_source`, with leave-class-out spread.
         "unweighed_mass_classes": unweighed_classes(dataset, plan.fitted),
         "unweighed_mass_source": settings.unweighed_class_mass_source if settings.mass_heads == "per_source" else None,
         "mass_heads": settings.mass_heads,
@@ -412,8 +404,7 @@ def train_portion(
     )
     model.save(artifact_path.with_suffix(".npz"), artifact_path)
 
-    # Export crop-classifier probabilities in the baseline's schema so compare-models can reuse them.
-    # Only the primary source is exported: the baseline pipelines know no other data.
+    # The baseline comparison expects crop probabilities for the primary source only.
     primary = dataset.sources == data_config.dataset_name
     box = model.modes["box"]
     logits = box.classifier.logits(dataset.embeddings["box"][primary])

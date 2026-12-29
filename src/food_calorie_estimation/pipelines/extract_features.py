@@ -125,11 +125,7 @@ RECOGNITION_COLUMNS = [
 def load_recognition_observations(
     data_config: DataConfig, snapshot: EnergyDensitySnapshot | None = None
 ) -> pd.DataFrame:
-    """Return food items with a class and a box but no measured mass (classifier-only rows).
-
-    Only rows that `prepare-data` gave a `recognition_split` are returned; items from frames
-    whose weighed portions sit in different splits have none and stay out.
-    """
+    """Load classifier-only rows with a complete box and an assigned recognition split."""
 
     paths = [data_config.processed_path]
     if data_config.fpb is not None:

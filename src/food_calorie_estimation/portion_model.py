@@ -36,13 +36,7 @@ class Hyperparameters:
 
 @dataclass(frozen=True)
 class UnseenResiduals:
-    """Log-mass residuals of a regressor that never saw a weighed portion of the row's class.
-
-    Classes known only from photos without a weight get their mass from the same image
-    regressor as every other class, but its error on a dish it was never shown on a scale
-    is larger. These leave-class-out residuals (with the domain of each) are what a draw
-    for such a class adds to the image estimate.
-    """
+    """Leave-class-out log-mass residuals estimate uncertainty for classes without weighed examples."""
 
     values: np.ndarray
     domains: np.ndarray
@@ -55,15 +49,12 @@ class UnseenResiduals:
 
 @dataclass(frozen=True)
 class ResidualPool:
-    """Held-out log-mass residuals with the true class of each, for class-aware resampling.
+    """Resample held-out log-mass residuals by class.
 
-    Portion sizes vary far more in some classes than in others, so a draw for class k
-    comes from the residuals of class k with probability n_k / (n_k + prior), where n_k
-    counts the independent source groups behind them, and from the pooled residuals
-    otherwise. Classes with little evidence therefore fall back to the pooled spread.
-    The fallback pool is restricted to the classes of the same domain (data source):
-    weighed whole fruit and plated cooked dishes have very different error spreads.
-    Classes flagged in `unseen.classes` (never weighed) draw from the leave-class-out pool.
+    A class with n independent groups draws its own residuals with probability
+    n / (n + prior) and otherwise draws from the pooled distribution. Classes
+    without weighed examples use leave-class-out residuals. Both pools prefer
+    the same domain when available because error spreads differ across sources.
     """
 
     values: np.ndarray
@@ -129,12 +120,7 @@ class ResidualPool:
 
 @dataclass(frozen=True)
 class MassExperts:
-    """One log-mass regressor per domain (data source), blended by the class probabilities.
-
-    Sources differ in camera distance, tableware and what a box encloses, so one shared
-    regressor fits each of them worse than its own. A row's prediction weighs every
-    domain's regressor by the probability that the food belongs to a class of that domain.
-    """
+    """Separate mass heads can account for differences in camera distance, tableware and framing across sources."""
 
     heads: dict[int, RidgeHead]
     class_domains: np.ndarray
@@ -176,10 +162,10 @@ class MassExperts:
 
 @dataclass(frozen=True)
 class ModeModel:
-    """Calibrated classifier, log-mass regressor and held-out residual pools for one mode.
+    """Use residuals of the mean prediction for two views of the same portion.
 
-    `residuals` describes one frame; `pair_residuals` describes the mean prediction of
-    two frames of the same portion and is the (conservative) pool for any multi-view input.
+    This conservative proxy applies to all multi-view inputs, including larger sets.
+    Without pairs, use the single-frame pool.
     """
 
     classifier: SoftmaxHead
@@ -241,7 +227,7 @@ def view_pairs(units: np.ndarray, seed: int) -> np.ndarray:
 
 
 def mass_features(mode: str, probabilities: np.ndarray, geometry: np.ndarray, embeddings: np.ndarray) -> np.ndarray:
-    """Assemble regressor inputs: geometry, class probabilities, class x size, embedding."""
+    """Combine geometry, class probabilities, optional class-by-size interactions and embeddings."""
 
     if mode not in MODES:
         raise ValueError(f"unknown mode: {mode}")
@@ -250,7 +236,7 @@ def mass_features(mode: str, probabilities: np.ndarray, geometry: np.ndarray, em
         raise ValueError(f"mode {mode!r} expects {_GEOMETRY_WIDTH[mode]} geometry features")
     blocks = [geometry, probabilities]
     if mode == "scaled":
-        # A class-specific slope on metric size: a centimetre of banana and of bun weigh differently.
+        # Allow the slope of log mass against log volume to vary by class.
         blocks.append(probabilities * (geometry[:, [_VOLUME_COLUMN]] - _REFERENCE_LOG_VOLUME))
     blocks.append(embeddings)
     return np.hstack(blocks)
@@ -496,8 +482,6 @@ def _leave_class_out_log_mass(
 
 @dataclass(frozen=True)
 class PortionModel:
-    """Frozen-backbone portion model: one ModeModel per level of available localisation."""
-
     labels: tuple[str, ...]
     modes: dict[str, ModeModel]
     metadata: dict[str, Any]

@@ -119,7 +119,7 @@ def detection_frames(data_config: DataConfig) -> pd.DataFrame:
 
 
 def select_frames(frames: pd.DataFrame, split: str, limit: int, seed: int) -> pd.DataFrame:
-    """Pick up to `limit` frames of one split: a fixed share of the first source, then multi-item frames."""
+    """Reserve single-item slots for the first source, then prioritise multi-item frames."""
 
     rng = np.random.default_rng(seed)
     candidates = frames[frames.split == split]
@@ -133,7 +133,6 @@ def select_frames(frames: pd.DataFrame, split: str, limit: int, seed: int) -> pd
     crowded = sample(candidates[candidates.n_items > 1], limit - len(primary))
     other = sample(single[single.source_dataset != first_source], limit - len(primary) - len(crowded))
     chosen = pd.concat([crowded, primary, other])
-    # With a single source, or too few frames elsewhere, fill up from whatever is left.
     rest = candidates[~candidates.image_path.isin(chosen.image_path)]
     return pd.concat([chosen, sample(rest, limit - len(chosen))]).reset_index(drop=True)
 

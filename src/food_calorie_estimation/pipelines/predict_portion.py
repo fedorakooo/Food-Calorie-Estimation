@@ -67,13 +67,11 @@ def predict_portion(
     detector_path: Path | None = None,
     detector: FoodDetector | None = None,
 ) -> dict[str, object]:
-    """List the foods on a photo with class, mass and calories per item and for the whole photo.
+    """Predict each item's class, mass and calories and sum available calorie estimates.
 
-    Food boxes come from the caller, from annotation files, or - when neither is given and
-    a detector artifact is available - from the food / coin detector. Without any of them
-    the whole frame is treated as one food item. Several images are views of the same
-    single food item: their predictions are averaged and the multi-view residual pool
-    applies.
+    Use supplied boxes, annotations or detections, falling back to a single whole-frame item.
+    Multiple views must show one item in the same mode. Average their class probabilities
+    and log masses and use the multi-view residual pool.
     """
 
     paths = [image_paths] if isinstance(image_paths, Path) else list(image_paths)
@@ -154,7 +152,6 @@ def predict_portion(
         if float(row.max()) < _LOW_CONFIDENCE:
             warnings.append("low_classifier_confidence")
         if top_class in never_weighed:
-            # The mass still comes from this photo, but no weighed portion of this food was ever seen.
             warnings.append("class_never_weighed")
         box = view_boxes[0][index]
         item: dict[str, object] = {
@@ -196,7 +193,7 @@ def predict_portion(
 
     total: dict[str, object] | None = None
     if draws.calories is not None:
-        # The sum covers the items with calories; the two counters say whether that is the whole photo.
+        # The total may cover only part of the photo.
         total = {
             **_summary(draws.calories, interval_level),
             "items_included": draws.included,

@@ -75,8 +75,6 @@ def _prepare_fpb(config: DataConfig, experiment: ExperimentConfig, split_path: P
 
 
 def _prepare_food101(config: DataConfig, experiment: ExperimentConfig) -> dict[str, object]:
-    """Sample Food-101 photos into a recognition-only table; they carry a class and no mass."""
-
     assert config.food101 is not None
     observations, audit = build_food101_observations(
         config.food101, load_energy_density(config.energy_density_path), experiment.seed
