@@ -98,7 +98,11 @@ def load_labelled_observations(data_config: DataConfig, snapshot: EnergyDensityS
         _require_digest(frame)
         if snapshot is not None:
             validate_observations(frame, snapshot)
-    labelled = [frame.loc[frame.has_portion_label, OBSERVATION_COLUMNS] for frame in frames]
+    # A source with no coin or calorie labels can store these numeric columns as Parquet nulls.
+    nullable_measurements = {column: float for column in ["calories_kcal", *COIN_COLUMNS]}
+    labelled = [
+        frame.loc[frame.has_portion_label, OBSERVATION_COLUMNS].astype(nullable_measurements) for frame in frames
+    ]
     observations = pd.concat(labelled, ignore_index=True)
     if observations.empty:
         raise ValueError("processed observations contain no rows with a box and a measured mass")
